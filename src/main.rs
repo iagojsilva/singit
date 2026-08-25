@@ -12,6 +12,16 @@ use std::fs::File;
 use rodio::{MixerDeviceSink, Player};
 use std::io::BufReader;
 
+type Timing = (Duration, Duration);
+#[derive(Debug)]
+struct Verse {
+    index: String,
+    text: String,
+    spoken_text: String,
+    timing: Timing,
+    english_text: String,
+}
+
 #[derive(Default)]
 struct Music {
     verses: Vec<Verse>,
@@ -41,23 +51,27 @@ impl AppState {
         let mut elements: Vec<Element<'_, Message>> = vec![];
 
         if self.is_playing {
-            let verse = self.music
+            let verse = self
+                .music
                 .verses
                 .iter()
                 .find(|verse| verse.index == self.current_verse_index);
 
-            elements = verse.map_or_else(|| vec![no_match], |verse| {
-                let els: Vec<Element<'_, Message>> = vec![
-                    text(verse.index.as_str()).size(TEXT_SIZE).into(),
-                    text(verse.text.as_str()).size(TEXT_SIZE).into(),
-                    text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
-                ];
-                return els
-            });
+            elements = verse.map_or_else(
+                || vec![no_match],
+                |verse| {
+                    let els: Vec<Element<'_, Message>> = vec![
+                        text(verse.index.as_str()).size(TEXT_SIZE).into(),
+                        text(verse.text.as_str()).size(TEXT_SIZE).into(),
+                        text(verse.english_text.as_str()).size(TEXT_SIZE).into(),
+                        text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
+                    ];
+                    return els;
+                },
+            );
         } else {
             elements = vec![play_button];
         }
-
 
         container(scrollable(
             column(elements).align_x(alignment::Horizontal::Center),
@@ -88,7 +102,7 @@ impl AppState {
                 if let Some(index) = current_index {
                     self.current_verse_index = index;
                 }
-                return Task::none()
+                return Task::none();
             }
             Message::AudioFinished => {
                 self.is_playing = false;
@@ -104,16 +118,6 @@ impl AppState {
             return Subscription::none();
         }
     }
-}
-
-type Timing = (Duration, Duration);
-#[derive(Debug)]
-struct Verse {
-    index: String,
-    text: String,
-    spoken_text: String,
-    timing: Timing,
-    english_text: Option<String>,
 }
 
 fn parse_duration(value: &str) -> Option<Duration> {
@@ -137,11 +141,21 @@ fn parse_duration(value: &str) -> Option<Duration> {
 
 fn parse_music(music_name: &str) -> Music {
     let fr_lyrics_filename = format!("{}-fr.srt", music_name);
-    // let en_lyrics_filename = format!("{}-en.srt", music_name);
+    let en_lyrics_filename = format!("{}-en.srt", music_name);
     let audio_filename = format!("{}.mp3", music_name);
 
     let raw_fr_lyrics =
         fs::read_to_string(fr_lyrics_filename).expect("Failed to read french lyrics");
+    let raw_en_lyrics =
+        fs::read_to_string(en_lyrics_filename).expect("Failed to read french lyrics");
+
+    let en_lyrics: Vec<&str> = raw_en_lyrics
+        .split("\n\n")
+        .map(|group| {
+            let lines: Vec<&str> = group.lines().collect();
+            return lines[2];
+        })
+        .collect();
 
     let fr_lyrics: Vec<Verse> = raw_fr_lyrics
         .split("\n\n")
@@ -158,14 +172,17 @@ fn parse_music(music_name: &str) -> Music {
                 })
                 .expect("Failed to parse start and end");
 
+            let index = lines.first().expect("First line of group doesn't exist");
+            let subtitle_index: usize = index.parse().expect("Failed to parse index");
+
             let verse = Verse {
                 text: lines[2].to_string(),
                 spoken_text: lines[3].to_string(),
-                english_text: Option::None,
-                index: lines
-                    .first()
-                    .expect("First line of group doesn't exist")
-                    .to_string(),
+                english_text: en_lyrics[subtitle_index
+                    .checked_sub(1)
+                    .expect("Failed to subtract one from index")]
+                .to_string(),
+                index: index.to_string(),
                 timing: timing,
             };
             verse
