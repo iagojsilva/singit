@@ -1,12 +1,12 @@
-use std::{fs, time::Duration};
+use std::fs;
+use std::time::Duration;
 
 use iced::{
-    Element, Task, Color, color,
-    widget::{Container, button, column, container, row, rule, scrollable, text},
+    Color, Element, Length::Fill, Subscription, Task, alignment, color, time, widget::{Container, button, column, container, row, rule, scrollable, text},
 };
 use std::fs::File;
 
-use rodio;
+use rodio::{MixerDeviceSink, Player};
 use std::io::BufReader;
 
 #[derive(Default)]
@@ -15,54 +15,78 @@ struct Music {
     audio_filename: String,
 }
 
-#[derive(Default)]
 struct AppState {
     music: Music,
+    player: Player,
+    current_verse_index: String,
+    is_playing: bool,
+    _audio_sink: MixerDeviceSink,
 }
 #[derive(Clone)]
 enum Message {
     Play,
     AudioFinished,
-}
-
-async fn play_audio(audio_file: String) {
-    let sink_handle =
-        rodio::DeviceSinkBuilder::open_default_sink().expect("open default audio stream");
-
-    let file = BufReader::new(File::open(audio_file).unwrap());
-    let player = rodio::play(&sink_handle.mixer(), file).unwrap();
-
-    player.sleep_until_end();
+    Tick,
 }
 
 impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
-        let mut lyrics: Vec<Element<'_, Message>> = vec![button("Play").on_press(Message::Play).into()];
-        let magic_index = "1".to_string();
-        for verse in &self.music.verses {
-        let mut color: Color = color!(20, 25, 30);
-            if verse.index == magic_index {
-                println!("verse index: {}, magic index: {}", verse.index, magic_index);
-                color = Color::WHITE;
+        let mut lyrics: Vec<Element<'_, Message>> =
+            vec![button("Play").on_press(Message::Play).into()];
+        if self.is_playing {
+            for verse in &self.music.verses {
+                let mut color: Color = color!(20, 25, 30);
+                if verse.index == self.current_verse_index {
+                    color = Color::WHITE;
+                }
+                lyrics.push(text(verse.index.as_str()).color(color).into());
+                lyrics.push(text(verse.text.as_str()).color(color).into());
+                lyrics.push(text(verse.spoken_text.as_str()).color(color).into());
+                lyrics.push(rule::horizontal(2).into())
             }
-            lyrics.push(text(verse.index.as_str()).color(color).into());
-            lyrics.push(text(verse.text.as_str()).color(color).into());
-            lyrics.push(text(verse.spoken_text.as_str()).color(color).into());
-            lyrics.push(rule::horizontal(2).into())
         }
 
-        container(scrollable(
-            column(lyrics),
-        ))
-        .padding(24)
-        .center(800)
+        container(scrollable(column(lyrics).align_x(alignment::Horizontal::Center)))
+            .padding(24)
+            .center(Fill)
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::Play => Task::perform(play_audio(self.music.audio_filename.clone()), |_| {
-                Message::AudioFinished
-            }),
-            Message::AudioFinished => Task::none(),
+            Message::Play => {
+                self.player.play();
+                self.is_playing = true;
+                return Task::none();
+            }
+            Message::Tick => {
+                let current_pos = self.player.get_pos();
+                if self.player.empty() {
+                    return Task::done(Message::AudioFinished);
+                }
+
+                let current_index = self
+                    .music
+                    .verses
+                    .iter()
+                    .find(|verse| current_pos >= verse.timing.0 && current_pos < verse.timing.1)
+                    .map(|verse| verse.index.clone());
+
+                if let Some(index) = current_index {
+                    self.current_verse_index = index;
+                }
+                return Task::done(Message::Tick);
+            }
+            Message::AudioFinished => {
+                self.is_playing = false;
+                Task::none()
+            }
+        }
+    }
+
+    fn subscription(&self) -> Subscription<Message> {
+        if self.is_playing {
+            time::every(Duration::from_millis(500)).map(|_| Message::Tick)
+        } else {
+            return Subscription::none();
         }
     }
 }
@@ -141,9 +165,25 @@ fn parse_music(music_name: &str) -> Music {
 
 fn load_state() -> AppState {
     let music = parse_music("public/derniere-danse/derniere-danse");
-    AppState { music }
+
+    let sink_handle =
+        rodio::DeviceSinkBuilder::open_default_sink().expect("open default audio stream");
+
+    let file = BufReader::new(File::open(&music.audio_filename).unwrap());
+    let player = rodio::play(&sink_handle.mixer(), file).unwrap();
+    player.pause();
+
+    AppState {
+        music,
+        player,
+        is_playing: false,
+        _audio_sink: sink_handle,
+        current_verse_index: "0".to_string(),
+    }
 }
 
 fn main() -> iced::Result {
-    iced::application(load_state, AppState::update, AppState::view).run()
+    iced::application(load_state, AppState::update, AppState::view)
+        .subscription(AppState::subscription)
+        .run()
 }
