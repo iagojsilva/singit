@@ -2,7 +2,10 @@ use std::fs;
 use std::time::Duration;
 
 use iced::{
-    Color, Element, Length::Fill, Subscription, Task, alignment, color, time, widget::{Container, button, column, container, row, rule, scrollable, text},
+    Element,
+    Length::Fill,
+    Subscription, Task, alignment, time,
+    widget::{Container, button, column, container, scrollable, text},
 };
 use std::fs::File;
 
@@ -29,26 +32,38 @@ enum Message {
     Tick,
 }
 
+const TEXT_SIZE: u32 = 20;
+
 impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
-        let mut lyrics: Vec<Element<'_, Message>> =
-            vec![button("Play").on_press(Message::Play).into()];
+        let play_button: Element<'_, Message> = button("Play").on_press(Message::Play).into();
+        let no_match: Element<'_, Message> = text("...").size(TEXT_SIZE).into();
+        let mut elements: Vec<Element<'_, Message>> = vec![];
+
         if self.is_playing {
-            for verse in &self.music.verses {
-                let mut color: Color = color!(20, 25, 30);
-                if verse.index == self.current_verse_index {
-                    color = Color::WHITE;
-                }
-                lyrics.push(text(verse.index.as_str()).color(color).into());
-                lyrics.push(text(verse.text.as_str()).color(color).into());
-                lyrics.push(text(verse.spoken_text.as_str()).color(color).into());
-                lyrics.push(rule::horizontal(2).into())
-            }
+            let verse = self.music
+                .verses
+                .iter()
+                .find(|verse| verse.index == self.current_verse_index);
+
+            elements = verse.map_or_else(|| vec![no_match], |verse| {
+                let els: Vec<Element<'_, Message>> = vec![
+                    text(verse.index.as_str()).size(TEXT_SIZE).into(),
+                    text(verse.text.as_str()).size(TEXT_SIZE).into(),
+                    text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
+                ];
+                return els
+            });
+        } else {
+            elements = vec![play_button];
         }
 
-        container(scrollable(column(lyrics).align_x(alignment::Horizontal::Center)))
-            .padding(24)
-            .center(Fill)
+
+        container(scrollable(
+            column(elements).align_x(alignment::Horizontal::Center),
+        ))
+        .padding(24)
+        .center(Fill)
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
@@ -73,7 +88,7 @@ impl AppState {
                 if let Some(index) = current_index {
                     self.current_verse_index = index;
                 }
-                return Task::done(Message::Tick);
+                return Task::none()
             }
             Message::AudioFinished => {
                 self.is_playing = false;
