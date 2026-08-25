@@ -1,20 +1,18 @@
-use std::fs;
+use std::fs::{self, File};
+use std::ops::Sub;
 use std::time::Duration;
 
 use iced::{
-    Element,
-    Length::Fill,
-    Subscription, Task, alignment, time,
-    widget::{Container, button, column, container, image, scrollable, text},
+    Color, Element, Length, Subscription, Task, alignment, time,
+    widget::{
+        Button, Container, Row, button, column, container, image, mouse_area, row, scrollable, text,
+    },
 };
 
-use std::fs::File;
-
-use rodio::{MixerDeviceSink, Player};
-use std::io::BufReader;
+use rodio::{Decoder, MixerDeviceSink, Player};
 
 type Timing = (Duration, Duration);
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Verse {
     index: String,
     text: String,
@@ -34,6 +32,7 @@ struct AppState {
     music: Music,
     player: Player,
     current_verse_index: String,
+    selected_verses: Vec<String>,
     is_playing: bool,
     _audio_sink: MixerDeviceSink,
     current_screen: Screen,
@@ -46,26 +45,61 @@ enum Screen {
 #[derive(Clone)]
 enum Message {
     Play,
+    VerseSelected(Verse),
+    MusicSelected,
     AudioFinished,
     Tick,
 }
 
 const TEXT_SIZE: u32 = 20;
+const COLOR_SELECTED: Color = Color::BLACK;
+
+fn to_element<'a>(is_selected: bool, verse: &'a Verse) -> Element<'a, Message> {
+    let mut color = Color::WHITE;
+    if is_selected {
+        color = COLOR_SELECTED;
+    }
+    let verse_el = column![
+        // text(verse.index.as_str()).size(TEXT_SIZE).into(),
+        text("").size(TEXT_SIZE),
+        text(verse.text.as_str()).size(TEXT_SIZE).color(color),
+        text(verse.english_text.as_str())
+            .size(TEXT_SIZE)
+            .color(color),
+        text(verse.spoken_text.as_str())
+            .size(TEXT_SIZE)
+            .color(color),
+    ]
+    .align_x(alignment::Horizontal::Center)
+    .padding(4);
+
+    mouse_area(verse_el)
+        .on_press(Message::VerseSelected(verse.clone()))
+        .into()
+}
 
 impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
         let mut elements: Vec<Element<'_, Message>> = vec![];
         match self.current_screen {
             Screen::MusicListing => {
-                let thumbnail: Element<'_, Message> = image(&self.music.cover_path).into();
-                let play_button: Element<'_, Message> =
-                    button(thumbnail).on_press(Message::Play).into();
+                let thumbnail: Element<'_, Message> = image(&self.music.cover_path)
+                    .scale(0.3)
+                    .border_radius(10)
+                    .into();
+                let music_button: Element<'_, Message> = button(thumbnail)
+                    .on_press(Message::MusicSelected)
+                    .style(|_, _| button::Style {
+                        background: Some(Color::TRANSPARENT.into()),
+                        ..button::Style::default()
+                    })
+                    .into();
 
-                elements = vec![play_button];
+                elements = vec![row![music_button].into()];
             }
 
             Screen::MusicPlayer => {
-                let no_match: Element<'_, Message> = text("...").size(TEXT_SIZE).into();
+                let no_match = row![text("...").size(TEXT_SIZE)].into();
 
                 if self.is_playing {
                     let verse = self
@@ -74,43 +108,93 @@ impl AppState {
                         .iter()
                         .find(|verse| verse.index == self.current_verse_index);
 
-                    elements = verse.map_or_else(
-                        || vec![no_match],
-                        |verse| {
-                            let els: Vec<Element<'_, Message>> = vec![
-                                text(verse.index.as_str()).size(TEXT_SIZE).into(),
-                                text(verse.text.as_str()).size(TEXT_SIZE).into(),
-                                text(verse.english_text.as_str()).size(TEXT_SIZE).into(),
-                                text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
-                            ];
-                            return els;
-                        },
-                    );
+                    elements =
+                        vec![verse.map_or_else(|| no_match, |verse| to_element(false, verse))];
                 }
             }
-            Screen::MusicSetup => {}
+            Screen::MusicSetup => {
+                let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
+                let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
+                elements = vec![];
+                elements.push(row![title].into());
+                elements.push(row![play].into());
+                self.music
+                    .verses
+                    .iter()
+                    .map(|verse| {
+                        to_element(
+                            self.selected_verses.contains(&verse.index.to_string()),
+                            verse,
+                        )
+                    })
+                    .for_each(|el| elements.push(el));
+            }
         }
 
-        container(scrollable(
-            column(elements).align_x(alignment::Horizontal::Center),
-        ))
-        .padding(24)
-        .center(Fill)
+        container(
+            scrollable(
+                column(elements)
+                    .align_x(alignment::Horizontal::Center)
+                    .spacing(5)
+                    .padding(24)
+                    .width(Length::Fill),
+            )
+            .spacing(20),
+        )
+        .center(Length::Fill)
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
+            Message::MusicSelected => {
+                self.current_screen = Screen::MusicSetup;
+                return Task::none();
+            }
+            Message::VerseSelected(verse) => {
+                let exists = self
+                    .selected_verses
+                    .iter()
+                    .position(|index| index.to_string() == verse.index);
+
+                if exists.is_none() {
+                    self.selected_verses.push(verse.index);
+                } else {
+                    self.selected_verses.remove(exists.unwrap());
+                }
+                println!("selected_verses: {}", self.selected_verses.join(""));
+                return Task::none();
+            }
             Message::Play => {
+                self.selected_verses.sort();
+                if self.selected_verses.is_empty() {
+                    self.selected_verses.extend(
+                        self.music
+                            .verses
+                            .iter()
+                            .map(|verse| verse.index.to_string()),
+                    );
+                }
+                let start_index = &self.selected_verses[0];
+                let verse = self
+                    .music
+                    .verses
+                    .iter()
+                    .find(|verse| verse.index == start_index.to_string())
+                    .unwrap();
+                let _ = self.player.try_seek(verse.timing.0);
                 self.player.play();
-                self.is_playing = true;
+                self.current_verse_index = start_index.to_string();
                 self.current_screen = Screen::MusicPlayer;
+                self.is_playing = true;
+                println!("Message::Play -> start_index: {}", start_index);
                 return Task::none();
             }
             Message::Tick => {
-                let current_pos = self.player.get_pos();
                 if self.player.empty() {
+                    println!("not finished");
                     return Task::done(Message::AudioFinished);
                 }
 
+                let current_pos = self.player.get_pos();
                 let current_index = self
                     .music
                     .verses
@@ -119,7 +203,21 @@ impl AppState {
                     .map(|verse| verse.index.clone());
 
                 if let Some(index) = current_index {
-                    self.current_verse_index = index;
+                    if self.selected_verses.contains(&index) {
+                        self.current_verse_index = index;
+                    } else {
+                        self.player.pause();
+                        match self.player.try_seek(Duration::ZERO) {
+                            Ok(()) => {
+                                self.current_screen = Screen::MusicSetup;
+                                self.selected_verses = vec![];
+                                self.current_verse_index = "0".to_string();
+                            }
+                            Err(error) => eprintln!("Could not restart audio: {error}"),
+                        }
+                        println!("finishing audio");
+                        return Task::done(Message::AudioFinished);
+                    }
                 }
                 return Task::none();
             }
@@ -129,10 +227,9 @@ impl AppState {
             }
         }
     }
-
-    fn subscription(&self) -> Subscription<Message> {
+    pub fn subscription(&self) -> Subscription<Message> {
         if self.is_playing {
-            time::every(Duration::from_millis(500)).map(|_| Message::Tick)
+            return time::every(Duration::from_millis(1)).map(|_| Message::Tick);
         } else {
             return Subscription::none();
         }
@@ -219,11 +316,14 @@ fn parse_music(music_name: &str) -> Music {
 fn load_state() -> AppState {
     let music = parse_music("public/derniere-danse/derniere-danse");
 
+    let file = File::open(&music.audio_filename).expect("failed to open audio");
+
+    let decoder = Decoder::try_from(file).expect("failed to decode audio");
     let sink_handle =
         rodio::DeviceSinkBuilder::open_default_sink().expect("open default audio stream");
 
-    let file = BufReader::new(File::open(&music.audio_filename).unwrap());
-    let player = rodio::play(&sink_handle.mixer(), file).unwrap();
+    let player = Player::connect_new(&sink_handle.mixer());
+    player.append(decoder);
     player.pause();
 
     AppState {
@@ -232,6 +332,7 @@ fn load_state() -> AppState {
         is_playing: false,
         _audio_sink: sink_handle,
         current_verse_index: "0".to_string(),
+        selected_verses: vec![],
         current_screen: Screen::MusicListing,
     }
 }
