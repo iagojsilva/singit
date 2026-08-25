@@ -1,15 +1,13 @@
 use std::fs::{self, File};
-use std::ops::Sub;
 use std::time::Duration;
-
+use rodio::{Decoder, MixerDeviceSink, Player};
 use iced::{
     Color, Element, Length, Subscription, Task, alignment, time,
     widget::{
-        Button, Container, Row, button, column, container, image, mouse_area, row, scrollable, text,
+        Container, button, column, container, image, mouse_area, row, scrollable, text,
     },
 };
 
-use rodio::{Decoder, MixerDeviceSink, Player};
 
 type Timing = (Duration, Duration);
 #[derive(Debug, Clone)]
