@@ -1,13 +1,13 @@
-use std::fs::{self, File};
-use std::time::Duration;
-use rodio::{Decoder, MixerDeviceSink, Player};
 use iced::{
     Color, Element, Length, Subscription, Task, alignment, time,
     widget::{
         Container, button, column, container, image, mouse_area, row, scrollable, text,
+        toggler,
     },
 };
-
+use rodio::{Decoder, MixerDeviceSink, Player};
+use std::fs::{self, File};
+use std::time::Duration;
 
 type Timing = (Duration, Duration);
 #[derive(Debug, Clone)]
@@ -34,6 +34,7 @@ struct AppState {
     is_playing: bool,
     _audio_sink: MixerDeviceSink,
     current_screen: Screen,
+    translate: bool,
 }
 enum Screen {
     MusicListing,
@@ -47,30 +48,38 @@ enum Message {
     MusicSelected,
     AudioFinished,
     Tick,
+    TranslationToggled(bool),
 }
 
 const TEXT_SIZE: u32 = 20;
 const COLOR_SELECTED: Color = Color::BLACK;
 
-fn to_element<'a>(is_selected: bool, verse: &'a Verse) -> Element<'a, Message> {
+fn to_element<'a>(is_selected: bool, translate: bool, verse: &'a Verse) -> Element<'a, Message> {
     let mut color = Color::WHITE;
     if is_selected {
         color = COLOR_SELECTED;
     }
-    let verse_el = column![
+
+    let mut verse_el = column![
         // text(verse.index.as_str()).size(TEXT_SIZE).into(),
-        text("").size(TEXT_SIZE),
-        text(verse.text.as_str()).size(TEXT_SIZE).color(color),
-        text(verse.english_text.as_str())
-            .size(TEXT_SIZE)
-            .color(color),
-        text(verse.spoken_text.as_str())
-            .size(TEXT_SIZE)
-            .color(color),
+        text(verse.text.as_str()).size(TEXT_SIZE).color(color)
     ]
     .align_x(alignment::Horizontal::Center)
     .padding(4);
 
+    if translate {
+        verse_el = verse_el.push(
+            text(verse.english_text.as_str())
+                .size(TEXT_SIZE)
+                .color(color),
+        )
+    }
+
+    verse_el = verse_el.push(
+        text(verse.spoken_text.as_str())
+            .size(TEXT_SIZE)
+            .color(color),
+    );
     mouse_area(verse_el)
         .on_press(Message::VerseSelected(verse.clone()))
         .into()
@@ -82,7 +91,7 @@ impl AppState {
         match self.current_screen {
             Screen::MusicListing => {
                 let thumbnail: Element<'_, Message> = image(&self.music.cover_path)
-                    .scale(0.3)
+                    .scale(0.3_f32)
                     .border_radius(10)
                     .into();
                 let music_button: Element<'_, Message> = button(thumbnail)
@@ -106,22 +115,29 @@ impl AppState {
                         .iter()
                         .find(|verse| verse.index == self.current_verse_index);
 
-                    elements =
-                        vec![verse.map_or_else(|| no_match, |verse| to_element(false, verse))];
+                    elements = vec![verse.map_or_else(
+                        || no_match,
+                        |verse| to_element(false, self.translate, verse),
+                    )];
                 }
             }
             Screen::MusicSetup => {
                 let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
                 let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
+                let translate: Element<'_, Message> = toggler(self.translate)
+                    .label("translate")
+                    .on_toggle(Message::TranslationToggled)
+                    .into();
                 elements = vec![];
                 elements.push(row![title].into());
-                elements.push(row![play].into());
+                elements.push(row![play, translate].into());
                 self.music
                     .verses
                     .iter()
                     .map(|verse| {
                         to_element(
                             self.selected_verses.contains(&verse.index.to_string()),
+                            self.translate,
                             verse,
                         )
                     })
@@ -158,7 +174,6 @@ impl AppState {
                 } else {
                     self.selected_verses.remove(exists.unwrap());
                 }
-                println!("selected_verses: {}", self.selected_verses.join(""));
                 return Task::none();
             }
             Message::Play => {
@@ -183,7 +198,6 @@ impl AppState {
                 self.current_verse_index = start_index.to_string();
                 self.current_screen = Screen::MusicPlayer;
                 self.is_playing = true;
-                println!("Message::Play -> start_index: {}", start_index);
                 return Task::none();
             }
             Message::Tick => {
@@ -221,6 +235,10 @@ impl AppState {
             }
             Message::AudioFinished => {
                 self.is_playing = false;
+                Task::none()
+            }
+            Message::TranslationToggled(translate) => {
+                self.translate = translate;
                 Task::none()
             }
         }
@@ -328,6 +346,7 @@ fn load_state() -> AppState {
         music,
         player,
         is_playing: false,
+        translate: false,
         _audio_sink: sink_handle,
         current_verse_index: "0".to_string(),
         selected_verses: vec![],
