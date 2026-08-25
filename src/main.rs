@@ -5,8 +5,9 @@ use iced::{
     Element,
     Length::Fill,
     Subscription, Task, alignment, time,
-    widget::{Container, button, column, container, scrollable, text},
+    widget::{Container, button, column, container, image, scrollable, text},
 };
+
 use std::fs::File;
 
 use rodio::{MixerDeviceSink, Player};
@@ -26,6 +27,7 @@ struct Verse {
 struct Music {
     verses: Vec<Verse>,
     audio_filename: String,
+    cover_path: String,
 }
 
 struct AppState {
@@ -55,8 +57,9 @@ impl AppState {
         let mut elements: Vec<Element<'_, Message>> = vec![];
         match self.current_screen {
             Screen::MusicListing => {
+                let thumbnail: Element<'_, Message> = image(&self.music.cover_path).into();
                 let play_button: Element<'_, Message> =
-                    button("Play").on_press(Message::Play).into();
+                    button(thumbnail).on_press(Message::Play).into();
 
                 elements = vec![play_button];
             }
@@ -156,6 +159,7 @@ fn parse_duration(value: &str) -> Option<Duration> {
 }
 
 fn parse_music(music_name: &str) -> Music {
+    let cover_path = format!("{}-cover.jpg", music_name).to_string();
     let fr_lyrics_filename = format!("{}-fr.srt", music_name);
     let en_lyrics_filename = format!("{}-en.srt", music_name);
     let audio_filename = format!("{}.mp3", music_name);
@@ -208,6 +212,7 @@ fn parse_music(music_name: &str) -> Music {
     Music {
         audio_filename: audio_filename,
         verses: fr_lyrics,
+        cover_path,
     }
 }
 
