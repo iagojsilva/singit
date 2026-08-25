@@ -34,6 +34,12 @@ struct AppState {
     current_verse_index: String,
     is_playing: bool,
     _audio_sink: MixerDeviceSink,
+    current_screen: Screen,
+}
+enum Screen {
+    MusicListing,
+    MusicSetup,
+    MusicPlayer,
 }
 #[derive(Clone)]
 enum Message {
@@ -46,31 +52,40 @@ const TEXT_SIZE: u32 = 20;
 
 impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
-        let play_button: Element<'_, Message> = button("Play").on_press(Message::Play).into();
-        let no_match: Element<'_, Message> = text("...").size(TEXT_SIZE).into();
         let mut elements: Vec<Element<'_, Message>> = vec![];
+        match self.current_screen {
+            Screen::MusicListing => {
+                let play_button: Element<'_, Message> =
+                    button("Play").on_press(Message::Play).into();
 
-        if self.is_playing {
-            let verse = self
-                .music
-                .verses
-                .iter()
-                .find(|verse| verse.index == self.current_verse_index);
+                elements = vec![play_button];
+            }
 
-            elements = verse.map_or_else(
-                || vec![no_match],
-                |verse| {
-                    let els: Vec<Element<'_, Message>> = vec![
-                        text(verse.index.as_str()).size(TEXT_SIZE).into(),
-                        text(verse.text.as_str()).size(TEXT_SIZE).into(),
-                        text(verse.english_text.as_str()).size(TEXT_SIZE).into(),
-                        text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
-                    ];
-                    return els;
-                },
-            );
-        } else {
-            elements = vec![play_button];
+            Screen::MusicPlayer => {
+                let no_match: Element<'_, Message> = text("...").size(TEXT_SIZE).into();
+
+                if self.is_playing {
+                    let verse = self
+                        .music
+                        .verses
+                        .iter()
+                        .find(|verse| verse.index == self.current_verse_index);
+
+                    elements = verse.map_or_else(
+                        || vec![no_match],
+                        |verse| {
+                            let els: Vec<Element<'_, Message>> = vec![
+                                text(verse.index.as_str()).size(TEXT_SIZE).into(),
+                                text(verse.text.as_str()).size(TEXT_SIZE).into(),
+                                text(verse.english_text.as_str()).size(TEXT_SIZE).into(),
+                                text(verse.spoken_text.as_str()).size(TEXT_SIZE).into(),
+                            ];
+                            return els;
+                        },
+                    );
+                }
+            }
+            Screen::MusicSetup => {}
         }
 
         container(scrollable(
@@ -84,6 +99,7 @@ impl AppState {
             Message::Play => {
                 self.player.play();
                 self.is_playing = true;
+                self.current_screen = Screen::MusicPlayer;
                 return Task::none();
             }
             Message::Tick => {
@@ -211,6 +227,7 @@ fn load_state() -> AppState {
         is_playing: false,
         _audio_sink: sink_handle,
         current_verse_index: "0".to_string(),
+        current_screen: Screen::MusicListing,
     }
 }
 
