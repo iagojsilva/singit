@@ -41,6 +41,8 @@ enum Screen {
     MusicSetup,
     MusicPlayer,
 }
+
+impl Screen {}
 #[derive(Clone)]
 enum Message {
     Play,
@@ -92,77 +94,53 @@ fn to_element<'a>(
 }
 
 impl AppState {
-    pub fn view(&self) -> Container<'_, Message> {
+    fn build_music_listing_screen(&self) -> Container<'_, Message> {
+        let thumbnail: Element<'_, Message> = image(&self.music.cover_path)
+            .scale(0.3_f32)
+            .border_radius(10)
+            .into();
+        let music_button: Element<'_, Message> = button(thumbnail)
+            .on_press(Message::MusicSelected)
+            .style(|_, _| button::Style {
+                background: Some(Color::TRANSPARENT.into()),
+                ..button::Style::default()
+            })
+            .into();
+
+        container(
+            scrollable(
+                column(vec![row![music_button].into()])
+                    .align_x(alignment::Horizontal::Center)
+                    .spacing(5)
+                    .padding(24)
+                    .width(Length::Fill),
+            )
+            .spacing(20),
+        )
+        .center(Length::Fill)
+    }
+
+    fn build_music_player_screen(&self) -> Container<'_, Message> {
         let mut elements: Vec<Element<'_, Message>> = vec![];
-        match self.current_screen {
-            Screen::MusicListing => {
-                let thumbnail: Element<'_, Message> = image(&self.music.cover_path)
-                    .scale(0.3_f32)
-                    .border_radius(10)
-                    .into();
-                let music_button: Element<'_, Message> = button(thumbnail)
-                    .on_press(Message::MusicSelected)
-                    .style(|_, _| button::Style {
-                        background: Some(Color::TRANSPARENT.into()),
-                        ..button::Style::default()
-                    })
-                    .into();
+        if self.is_playing {
+            let verse: Vec<&Verse> = self
+                .music
+                .verses
+                .iter()
+                .filter(|verse| self.selected_verses.contains(&verse.index))
+                .collect();
 
-                elements = vec![row![music_button].into()];
-            }
-
-            Screen::MusicPlayer => {
-                if self.is_playing {
-                    let verse: Vec<&Verse> = self
-                        .music
-                        .verses
-                        .iter()
-                        .filter(|verse| self.selected_verses.contains(&verse.index))
-                        .collect();
-
-                    elements = verse
-                        .into_iter()
-                        .map(|verse| {
-                            to_element(
-                                verse.index == self.current_verse_index,
-                                self.translate,
-                                self.phonetic,
-                                verse,
-                            )
-                        })
-                        .collect();
-                }
-            }
-            Screen::MusicSetup => {
-                let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
-                let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
-                let translate: Element<'_, Message> = toggler(self.translate)
-                    .label("translate")
-                    .on_toggle(Message::TranslationToggled)
-                    .into();
-                let phonetic: Element<'_, Message> = toggler(self.phonetic)
-                    .label("phonetic")
-                    .on_toggle(Message::PhoneticToggled)
-                    .into();
-                elements = vec![];
-                elements.push(row![title].into());
-                elements.push(row![play, translate, phonetic].into());
-                self.music
-                    .verses
-                    .iter()
-                    .map(|verse| {
-                        let el = to_element(
-                            self.selected_verses.contains(&verse.index.to_string()),
-                            self.translate,
-                            self.phonetic,
-                            verse,
-                        );
-                        return mouse_area(el)
-                            .on_press(Message::VerseSelected(verse.clone()))
-                            .into();
-                    })
-                    .for_each(|el| elements.push(el));
-            }
+            elements = verse
+                .into_iter()
+                .map(|verse| {
+                    to_element(
+                        verse.index == self.current_verse_index,
+                        self.translate,
+                        self.phonetic,
+                        verse,
+                    )
+                })
+                .collect();
         }
 
         container(
@@ -176,6 +154,57 @@ impl AppState {
             .spacing(20),
         )
         .center(Length::Fill)
+    }
+
+    fn build_music_setup_screen(&self) -> Container<'_, Message> {
+        let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
+        let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
+        let translate: Element<'_, Message> = toggler(self.translate)
+            .label("translate")
+            .on_toggle(Message::TranslationToggled)
+            .into();
+        let phonetic: Element<'_, Message> = toggler(self.phonetic)
+            .label("phonetic")
+            .on_toggle(Message::PhoneticToggled)
+            .into();
+        let mut elements: Vec<Element<'_, Message>> = vec![];
+        elements.push(row![title].into());
+        elements.push(row![play, translate, phonetic].into());
+        self.music
+            .verses
+            .iter()
+            .map(|verse| {
+                let el = to_element(
+                    self.selected_verses.contains(&verse.index.to_string()),
+                    self.translate,
+                    self.phonetic,
+                    verse,
+                );
+                return mouse_area(el)
+                    .on_press(Message::VerseSelected(verse.clone()))
+                    .into();
+            })
+            .for_each(|el| elements.push(el));
+
+        container(
+            scrollable(
+                column(elements)
+                    .align_x(alignment::Horizontal::Center)
+                    .spacing(5)
+                    .padding(24)
+                    .width(Length::Fill),
+            )
+            .spacing(20),
+        )
+        .center(Length::Fill)
+    }
+
+    pub fn view(&self) -> Container<'_, Message> {
+        match self.current_screen {
+            Screen::MusicListing => self.build_music_listing_screen(),
+            Screen::MusicPlayer => self.build_music_player_screen(),
+            Screen::MusicSetup => self.build_music_setup_screen(),
+        }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
