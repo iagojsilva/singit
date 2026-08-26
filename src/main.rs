@@ -35,6 +35,7 @@ struct AppState {
     current_screen: Screen,
     translate: bool,
     phonetic: bool,
+    repeat: bool,
 }
 enum Screen {
     MusicListing,
@@ -52,6 +53,7 @@ enum Message {
     Tick,
     TranslationToggled(bool),
     PhoneticToggled(bool),
+    RepeatToggled(bool),
 }
 
 const TEXT_SIZE: u32 = 20;
@@ -131,7 +133,7 @@ impl AppState {
     }
 
     fn build_music_player_screen(&self) -> Container<'_, Message> {
-        let mut elements: Vec<Element<'_, Message>> = vec![];
+        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(true)];
         if self.is_playing {
             let verse: Vec<&Verse> = self
                 .music
@@ -140,7 +142,7 @@ impl AppState {
                 .filter(|verse| self.selected_verses.contains(&verse.index))
                 .collect();
 
-            elements = verse
+            let verse_el: Vec<Element<'_, Message>> = verse
                 .into_iter()
                 .map(|verse| {
                     to_element(
@@ -151,6 +153,7 @@ impl AppState {
                     )
                 })
                 .collect();
+            elements.extend(verse_el);
         }
 
         container(
@@ -166,8 +169,8 @@ impl AppState {
         .center(Length::Fill)
     }
 
-    fn build_music_setup_screen(&self) -> Container<'_, Message> {
-        let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
+    fn toolbar(&self, back_button: bool) -> Element<'_, Message> {
+        let back: Element<'_, Message> = button("go back").on_press(Message::MusicSelected).into();
         let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
         let translate: Element<'_, Message> = toggler(self.translate)
             .label("translate")
@@ -177,9 +180,22 @@ impl AppState {
             .label("phonetic")
             .on_toggle(Message::PhoneticToggled)
             .into();
+        let repeat: Element<'_, Message> = toggler(self.repeat)
+            .label("repeat")
+            .on_toggle(Message::RepeatToggled)
+            .into();
+        let mut toolbar = row![play, translate, phonetic, repeat];
+        if back_button {
+            toolbar = toolbar.push(back);
+        }
+        return toolbar.into();
+    }
+
+    fn build_music_setup_screen(&self) -> Container<'_, Message> {
+        let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
         let mut elements: Vec<Element<'_, Message>> = vec![];
         elements.push(row![title].into());
-        elements.push(row![play, translate, phonetic].into());
+        elements.push(self.toolbar(false));
         self.music
             .verses
             .iter()
@@ -220,6 +236,9 @@ impl AppState {
         match message {
             Message::MusicSelected => {
                 self.current_screen = Screen::MusicSetup;
+                self.player.pause();
+                self.repeat = false;
+
                 return Task::none();
             }
             Message::VerseSelected(verse) => {
@@ -280,14 +299,16 @@ impl AppState {
                         self.player.pause();
                         match self.player.try_seek(Duration::ZERO) {
                             Ok(()) => {
-                                self.current_screen = Screen::MusicSetup;
-                                self.selected_verses = vec![];
                                 self.current_verse_index = "0".to_string();
+                                if self.repeat {
+                                    // self.player.play();
+                                    return Task::done(Message::Play);
+                                }
                             }
                             Err(error) => eprintln!("Could not restart audio: {error}"),
                         }
-                        println!("finishing audio");
-                        return Task::done(Message::AudioFinished);
+                        //return Task::done(Message::AudioFinished);
+                        return Task::none();
                     }
                 }
                 return Task::none();
@@ -302,6 +323,10 @@ impl AppState {
             }
             Message::PhoneticToggled(phonetic) => {
                 self.phonetic = phonetic;
+                Task::none()
+            }
+            Message::RepeatToggled(repeat) => {
+                self.repeat = repeat;
                 Task::none()
             }
         }
@@ -410,6 +435,7 @@ fn load_state() -> AppState {
         player,
         is_playing: false,
         translate: false,
+        repeat: false,
         phonetic: false,
         _audio_sink: sink_handle,
         current_verse_index: "0".to_string(),
