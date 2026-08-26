@@ -1,8 +1,7 @@
 use iced::{
     Color, Element, Length, Subscription, Task, alignment, time,
     widget::{
-        Container, button, column, container, image, mouse_area, row, scrollable, text,
-        toggler,
+        Container, button, column, container, image, mouse_area, row, scrollable, text, toggler,
     },
 };
 use rodio::{Decoder, MixerDeviceSink, Player};
@@ -35,6 +34,7 @@ struct AppState {
     _audio_sink: MixerDeviceSink,
     current_screen: Screen,
     translate: bool,
+    phonetic: bool,
 }
 enum Screen {
     MusicListing,
@@ -49,12 +49,18 @@ enum Message {
     AudioFinished,
     Tick,
     TranslationToggled(bool),
+    PhoneticToggled(bool),
 }
 
 const TEXT_SIZE: u32 = 20;
 const COLOR_SELECTED: Color = Color::BLACK;
 
-fn to_element<'a>(is_selected: bool, translate: bool, verse: &'a Verse) -> Element<'a, Message> {
+fn to_element<'a>(
+    is_selected: bool,
+    translate: bool,
+    phonetic: bool,
+    verse: &'a Verse,
+) -> Element<'a, Message> {
     let mut color = Color::WHITE;
     if is_selected {
         color = COLOR_SELECTED;
@@ -75,11 +81,14 @@ fn to_element<'a>(is_selected: bool, translate: bool, verse: &'a Verse) -> Eleme
         )
     }
 
-    verse_el = verse_el.push(
-        text(verse.spoken_text.as_str())
-            .size(TEXT_SIZE)
-            .color(color),
-    );
+    if phonetic {
+        verse_el = verse_el.push(
+            text(verse.spoken_text.as_str())
+                .size(TEXT_SIZE)
+                .color(color),
+        );
+    }
+
     mouse_area(verse_el)
         .on_press(Message::VerseSelected(verse.clone()))
         .into()
@@ -117,7 +126,7 @@ impl AppState {
 
                     elements = vec![verse.map_or_else(
                         || no_match,
-                        |verse| to_element(false, self.translate, verse),
+                        |verse| to_element(false, self.translate, self.phonetic, verse),
                     )];
                 }
             }
@@ -128,9 +137,13 @@ impl AppState {
                     .label("translate")
                     .on_toggle(Message::TranslationToggled)
                     .into();
+                let phonetic: Element<'_, Message> = toggler(self.phonetic)
+                    .label("phonetic")
+                    .on_toggle(Message::PhoneticToggled)
+                    .into();
                 elements = vec![];
                 elements.push(row![title].into());
-                elements.push(row![play, translate].into());
+                elements.push(row![play, translate, phonetic].into());
                 self.music
                     .verses
                     .iter()
@@ -138,6 +151,7 @@ impl AppState {
                         to_element(
                             self.selected_verses.contains(&verse.index.to_string()),
                             self.translate,
+                            self.phonetic,
                             verse,
                         )
                     })
@@ -239,6 +253,10 @@ impl AppState {
             }
             Message::TranslationToggled(translate) => {
                 self.translate = translate;
+                Task::none()
+            }
+            Message::PhoneticToggled(phonetic) => {
+                self.phonetic = phonetic;
                 Task::none()
             }
         }
@@ -347,6 +365,7 @@ fn load_state() -> AppState {
         player,
         is_playing: false,
         translate: false,
+        phonetic: false,
         _audio_sink: sink_handle,
         current_verse_index: "0".to_string(),
         selected_verses: vec![],
