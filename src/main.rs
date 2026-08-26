@@ -1,5 +1,5 @@
 use iced::{
-    Color, Element, Length, Subscription, Task, alignment, time,
+    Color, Element, Length, Subscription, Task, alignment, font, time,
     widget::{
         Container, button, column, container, image, mouse_area, row, scrollable, text, toggler,
     },
@@ -55,7 +55,7 @@ enum Message {
 }
 
 const TEXT_SIZE: u32 = 20;
-const COLOR_SELECTED: Color = Color::BLACK;
+const COLOR_SELECTED: Color = Color::from_rgba8(246, 200, 95, 1.0);
 
 fn to_element<'a>(
     is_selected: bool,
@@ -63,14 +63,22 @@ fn to_element<'a>(
     phonetic: bool,
     verse: &'a Verse,
 ) -> Element<'a, Message> {
-    let mut color = Color::WHITE;
+    let mut color = Color::from_rgba8(173, 173, 173, 1.0);
+    let mut font = font::Font::DEFAULT;
     if is_selected {
         color = COLOR_SELECTED;
-    }
+        font = font::Font {
+            weight: font::Weight::Bold,
+            ..font::Font::DEFAULT
+        }
+    };
 
     let mut verse_el = column![
         // text(verse.index.as_str()).size(TEXT_SIZE).into(),
-        text(verse.text.as_str()).size(TEXT_SIZE).color(color)
+        text(verse.text.as_str())
+            .size(TEXT_SIZE)
+            .font(font)
+            .color(color)
     ]
     .align_x(alignment::Horizontal::Center)
     .padding(4);
@@ -78,6 +86,7 @@ fn to_element<'a>(
     if translate {
         verse_el = verse_el.push(
             text(verse.english_text.as_str())
+                .font(font)
                 .size(TEXT_SIZE)
                 .color(color),
         )
@@ -86,6 +95,7 @@ fn to_element<'a>(
     if phonetic {
         verse_el = verse_el.push(
             text(verse.spoken_text.as_str())
+                .font(font)
                 .size(TEXT_SIZE)
                 .color(color),
         );
