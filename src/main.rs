@@ -88,10 +88,7 @@ fn to_element<'a>(
                 .color(color),
         );
     }
-
-    mouse_area(verse_el)
-        .on_press(Message::VerseSelected(verse.clone()))
-        .into()
+    return verse_el.into();
 }
 
 impl AppState {
@@ -115,19 +112,25 @@ impl AppState {
             }
 
             Screen::MusicPlayer => {
-                let no_match = row![text("...").size(TEXT_SIZE)].into();
-
                 if self.is_playing {
-                    let verse = self
+                    let verse: Vec<&Verse> = self
                         .music
                         .verses
                         .iter()
-                        .find(|verse| verse.index == self.current_verse_index);
+                        .filter(|verse| self.selected_verses.contains(&verse.index))
+                        .collect();
 
-                    elements = vec![verse.map_or_else(
-                        || no_match,
-                        |verse| to_element(false, self.translate, self.phonetic, verse),
-                    )];
+                    elements = verse
+                        .into_iter()
+                        .map(|verse| {
+                            to_element(
+                                verse.index == self.current_verse_index,
+                                self.translate,
+                                self.phonetic,
+                                verse,
+                            )
+                        })
+                        .collect();
                 }
             }
             Screen::MusicSetup => {
@@ -148,12 +151,15 @@ impl AppState {
                     .verses
                     .iter()
                     .map(|verse| {
-                        to_element(
+                        let el = to_element(
                             self.selected_verses.contains(&verse.index.to_string()),
                             self.translate,
                             self.phonetic,
                             verse,
-                        )
+                        );
+                        return mouse_area(el)
+                            .on_press(Message::VerseSelected(verse.clone()))
+                            .into();
                     })
                     .for_each(|el| elements.push(el));
             }
