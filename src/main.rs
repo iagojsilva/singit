@@ -478,7 +478,15 @@ fn load_state() -> AppState {
 }
 
 fn main() -> iced::Result {
+    let icon = iced::window::icon::from_file_data(include_bytes!("../logo.png"), None)
+        .expect("failed to load application icon");
+
     iced::application(load_state, AppState::update, AppState::view)
+        .title("singit")
+        .window(iced::window::Settings {
+            icon: Some(icon),
+            ..iced::window::Settings::default()
+        })
         .subscription(AppState::subscription)
         .run()
 }
