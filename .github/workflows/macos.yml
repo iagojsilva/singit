@@ -7,36 +7,25 @@ permissions:
 
 jobs:
   build-macos:
-    name: macOS (${{ matrix.arch }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - arch: arm64
-            runner: macos-15
-            target: aarch64-apple-darwin
-          - arch: x86_64
-            runner: macos-15-intel
-            target: x86_64-apple-darwin
-
-    runs-on: ${{ matrix.runner }}
+    name: macOS (arm64)
+    runs-on: macos-15
 
     steps:
       - name: Check out repository
         uses: actions/checkout@v6
 
       - name: Install Rust target
-        run: rustup target add ${{ matrix.target }}
+        run: rustup target add aarch64-apple-darwin
 
       - name: Build release binary
-        run: cargo build --locked --release --target ${{ matrix.target }}
+        run: cargo build --locked --release --target aarch64-apple-darwin
 
       - name: Create app bundle and DMG
-        run: ./scripts/package-macos.sh "${{ matrix.target }}" "${{ matrix.arch }}"
+        run: ./scripts/package-macos.sh aarch64-apple-darwin arm64
 
       - name: Upload DMG
         uses: actions/upload-artifact@v7
         with:
-          name: singit-macos-${{ matrix.arch }}
+          name: singit-macos-arm64
           path: dist/*.dmg
           if-no-files-found: error
