@@ -5,7 +5,7 @@ use iced::{
     },
 };
 use rodio::{Decoder, MixerDeviceSink, Player};
-use std::fs::{self, File};
+use std::fs::{self, File, read_dir};
 use std::time::Duration;
 
 type Timing = (Duration, Duration);
@@ -18,7 +18,7 @@ struct Verse {
     english_text: String,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Music {
     verses: Vec<Verse>,
     audio_filename: String,
@@ -26,7 +26,8 @@ struct Music {
 }
 
 struct AppState {
-    music: Music,
+    songs: Vec<Music>,
+    selected_song: Option<Music>,
     player: Player,
     current_verse_index: String,
     selected_verses: Vec<String>,
@@ -48,7 +49,7 @@ impl Screen {}
 enum Message {
     Play,
     VerseSelected(Verse),
-    MusicSelected,
+    MusicSelected(Music),
     AudioFinished,
     Tick,
     TranslationToggled(bool),
@@ -107,21 +108,24 @@ fn to_element<'a>(
 
 impl AppState {
     fn build_music_listing_screen(&self) -> Container<'_, Message> {
-        let thumbnail: Element<'_, Message> = image(&self.music.cover_path)
-            .scale(0.3_f32)
-            .border_radius(10)
-            .into();
-        let music_button: Element<'_, Message> = button(thumbnail)
-            .on_press(Message::MusicSelected)
-            .style(|_, _| button::Style {
-                background: Some(Color::TRANSPARENT.into()),
-                ..button::Style::default()
-            })
-            .into();
+        let mut thumbnails: Vec<Element<'_, Message>> = vec![];
+        for song in self.songs.clone() {
+            let thumbnail: Element<'_, Message> =
+                image(&song.cover_path).width(100).border_radius(10).into();
+
+            let music_button: Element<'_, Message> = button(thumbnail)
+                .on_press(Message::MusicSelected(song))
+                .style(|_, _| button::Style {
+                    background: Some(Color::TRANSPARENT.into()),
+                    ..button::Style::default()
+                })
+                .into();
+            thumbnails.push(music_button);
+        }
 
         container(
             scrollable(
-                column(vec![row![music_button].into()])
+                column(thumbnails)
                     .align_x(alignment::Horizontal::Center)
                     .spacing(5)
                     .padding(24)
@@ -136,7 +140,9 @@ impl AppState {
         let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(true)];
         if self.is_playing {
             let verse: Vec<&Verse> = self
-                .music
+                .selected_song
+                .as_ref()
+                .expect("no song selected")
                 .verses
                 .iter()
                 .filter(|verse| self.selected_verses.contains(&verse.index))
@@ -170,7 +176,13 @@ impl AppState {
     }
 
     fn toolbar(&self, back_button: bool) -> Element<'_, Message> {
-        let back: Element<'_, Message> = button("go back").on_press(Message::MusicSelected).into();
+        let back: Element<'_, Message> = button("go back")
+            .on_press(Message::MusicSelected(
+                self.selected_song
+                    .clone()
+                    .expect("should had selected song"),
+            ))
+            .into();
         let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
         let translate: Element<'_, Message> = toggler(self.translate)
             .label("translate")
@@ -196,7 +208,9 @@ impl AppState {
         let mut elements: Vec<Element<'_, Message>> = vec![];
         elements.push(row![title].into());
         elements.push(self.toolbar(false));
-        self.music
+        self.selected_song
+            .as_ref()
+            .expect("no song selected")
             .verses
             .iter()
             .map(|verse| {
@@ -234,10 +248,11 @@ impl AppState {
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::MusicSelected => {
+            Message::MusicSelected(song) => {
                 self.current_screen = Screen::MusicSetup;
                 self.player.pause();
                 self.repeat = false;
+                self.selected_song = Some(song);
 
                 return Task::none();
             }
@@ -258,7 +273,9 @@ impl AppState {
                 self.selected_verses.sort();
                 if self.selected_verses.is_empty() {
                     self.selected_verses.extend(
-                        self.music
+                        self.selected_song
+                            .as_ref()
+                            .expect("no song selected")
                             .verses
                             .iter()
                             .map(|verse| verse.index.to_string()),
@@ -266,11 +283,26 @@ impl AppState {
                 }
                 let start_index = &self.selected_verses[0];
                 let verse = self
-                    .music
+                    .selected_song
+                    .as_ref()
+                    .expect("no song selected")
                     .verses
                     .iter()
                     .find(|verse| verse.index == start_index.to_string())
                     .unwrap();
+
+                if self.player.empty() {
+                    let file = File::open(
+                        self.selected_song
+                            .clone()
+                            .expect("no song selected")
+                            .audio_filename,
+                    )
+                    .expect("failed to open audio");
+
+                    let decoder = Decoder::try_from(file).expect("failed to decode audio");
+                    self.player.append(decoder);
+                }
                 let _ = self.player.try_seek(verse.timing.0);
                 self.player.play();
                 self.current_verse_index = start_index.to_string();
@@ -286,7 +318,9 @@ impl AppState {
 
                 let current_pos = self.player.get_pos();
                 let current_index = self
-                    .music
+                    .selected_song
+                    .as_ref()
+                    .expect("no song selected")
                     .verses
                     .iter()
                     .find(|verse| current_pos >= verse.timing.0 && current_pos < verse.timing.1)
@@ -360,23 +394,12 @@ fn parse_duration(value: &str) -> Option<Duration> {
 }
 
 fn parse_music(music_name: &str) -> Music {
-    let cover_path = format!("{}-cover.jpg", music_name).to_string();
-    let fr_lyrics_filename = format!("{}-fr.srt", music_name);
-    let en_lyrics_filename = format!("{}-en.srt", music_name);
+    let cover_path = format!("{}.jpg", music_name).to_string();
+    let fr_lyrics_filename = format!("{}.srt", music_name);
     let audio_filename = format!("{}.mp3", music_name);
 
     let raw_fr_lyrics =
         fs::read_to_string(fr_lyrics_filename).expect("Failed to read french lyrics");
-    let raw_en_lyrics =
-        fs::read_to_string(en_lyrics_filename).expect("Failed to read french lyrics");
-
-    let en_lyrics: Vec<&str> = raw_en_lyrics
-        .split("\n\n")
-        .map(|group| {
-            let lines: Vec<&str> = group.lines().collect();
-            return lines[2];
-        })
-        .collect();
 
     let fr_lyrics: Vec<Verse> = raw_fr_lyrics
         .split("\n\n")
@@ -394,15 +417,11 @@ fn parse_music(music_name: &str) -> Music {
                 .expect("Failed to parse start and end");
 
             let index = lines.first().expect("First line of group doesn't exist");
-            let subtitle_index: usize = index.parse().expect("Failed to parse index");
 
             let verse = Verse {
                 text: lines[2].to_string(),
                 spoken_text: lines[3].to_string(),
-                english_text: en_lyrics[subtitle_index
-                    .checked_sub(1)
-                    .expect("Failed to subtract one from index")]
-                .to_string(),
+                english_text: lines[4].to_string(),
                 index: index.to_string(),
                 timing: timing,
             };
@@ -411,27 +430,41 @@ fn parse_music(music_name: &str) -> Music {
         .collect();
 
     Music {
-        audio_filename: audio_filename,
+        audio_filename,
         verses: fr_lyrics,
         cover_path,
     }
 }
 
 fn load_state() -> AppState {
-    let music = parse_music("public/derniere-danse/derniere-danse");
+    let songs_path = "public";
+    let dirs = read_dir(songs_path).expect("failed to read dir");
 
-    let file = File::open(&music.audio_filename).expect("failed to open audio");
+    let mut songs: Vec<Music> = vec![];
 
-    let decoder = Decoder::try_from(file).expect("failed to decode audio");
+    for dir in dirs {
+        let dir = dir.expect("failed to read dir entry");
+        let path = dir.path();
+        let path = path
+            .to_str()
+            .expect("failed to transform path buff to string");
+        let filename = dir.file_name();
+        let filename = filename
+            .to_str()
+            .expect("failed to transform path buff to string");
+        let full_path = &format!("{}/{}", path, filename);
+        let music = parse_music(full_path);
+        songs.push(music);
+    }
+
     let sink_handle =
         rodio::DeviceSinkBuilder::open_default_sink().expect("open default audio stream");
 
     let player = Player::connect_new(&sink_handle.mixer());
-    player.append(decoder);
-    player.pause();
 
     AppState {
-        music,
+        songs,
+        selected_song: Option::None,
         player,
         is_playing: false,
         translate: false,
