@@ -9,35 +9,40 @@ use std::fs::{self, File, read_dir};
 use std::time::Duration;
 
 type Timing = (Duration, Duration);
-#[derive(Debug, Clone)]
+#[derive(Debug)]
 struct Verse {
-    index: String,
+    id: usize,
     text: String,
     spoken_text: String,
     timing: Timing,
     english_text: String,
 }
 
-#[derive(Default, Clone)]
-struct Music {
+#[derive(Default, Debug)]
+struct Song {
+    id: usize,
     verses: Vec<Verse>,
     audio_filename: String,
     cover_path: String,
 }
-
 struct AppState {
-    songs: Vec<Music>,
-    selected_song: Option<Music>,
-    player: Player,
-    current_verse_index: String,
-    selected_verses: Vec<String>,
-    is_playing: bool,
-    _audio_sink: MixerDeviceSink,
     current_screen: Screen,
+
+    songs: Vec<Song>,
+    selected_song_id: Option<usize>,
+    current_verse_id: Option<usize>,
+    selected_verses_id: Vec<usize>,
+
     translate: bool,
     phonetic: bool,
     repeat: bool,
+
+    is_playing: bool,
+    player: Player,
+
+    _audio_sink: MixerDeviceSink,
 }
+#[derive(Clone)]
 enum Screen {
     MusicListing,
     MusicSetup,
@@ -48,13 +53,52 @@ impl Screen {}
 #[derive(Clone)]
 enum Message {
     Play,
-    VerseSelected(Verse),
-    MusicSelected(Music),
+    VerseSelected(usize),
+    SongSelected(usize),
     AudioFinished,
     Tick,
     TranslationToggled(bool),
     PhoneticToggled(bool),
     RepeatToggled(bool),
+    BackTo(Screen),
+}
+
+impl AppState {
+    fn toggle_verse(&mut self, verse_id: usize) {
+        let Some(_) = self.selected_verses_id.iter().find(|id| *id == &verse_id) else {
+            self.selected_verses_id.push(verse_id);
+            return;
+        };
+        self.selected_verses_id.retain(|id| id != &verse_id);
+    }
+    fn is_verse_current(&self, id: usize) -> bool {
+        self.current_verse_id
+            .map_or_else(|| false, |current| current == id)
+    }
+    fn is_verse_selected(&self, id: usize) -> bool {
+        self.selected_verses_id.contains(&id)
+    }
+    fn verse(&self, verse_id: usize) -> Option<&Verse> {
+        self.selected_song()
+            .and_then(|song| song.verses.iter().find(|verse| verse.id == verse_id))
+    }
+    fn verses(&self) -> impl Iterator<Item = &Verse> {
+        self.selected_song().into_iter().flat_map(|song| song.verses.iter())
+    }
+    fn selected_song(&self) -> Option<&Song> {
+        self.selected_song_id
+            .and_then(|id| self.songs.iter().find(|song| song.id == id))
+    }
+    fn verses_id(&self) -> Vec<usize> {
+        let Some(song) = self.selected_song() else {
+            return vec![];
+        };
+        song.verses.iter().map(|verse| verse.id).collect()
+    }
+    fn selected_verses(&self) -> impl Iterator<Item = &Verse> {
+        self.verses()
+            .filter(|verse| self.selected_verses_id.contains(&verse.id))
+    }
 }
 
 const TEXT_SIZE: u32 = 20;
@@ -109,12 +153,12 @@ fn to_element<'a>(
 impl AppState {
     fn build_music_listing_screen(&self) -> Container<'_, Message> {
         let mut thumbnails: Vec<Element<'_, Message>> = vec![];
-        for song in self.songs.clone() {
+        for song in self.songs.iter() {
             let thumbnail: Element<'_, Message> =
                 image(&song.cover_path).width(100).border_radius(10).into();
 
             let music_button: Element<'_, Message> = button(thumbnail)
-                .on_press(Message::MusicSelected(song))
+                .on_press(Message::SongSelected(song.id))
                 .style(|_, _| button::Style {
                     background: Some(Color::TRANSPARENT.into()),
                     ..button::Style::default()
@@ -137,22 +181,12 @@ impl AppState {
     }
 
     fn build_music_player_screen(&self) -> Container<'_, Message> {
-        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(true)];
+        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(Some(Screen::MusicSetup))];
         if self.is_playing {
-            let verse: Vec<&Verse> = self
-                .selected_song
-                .as_ref()
-                .expect("no song selected")
-                .verses
-                .iter()
-                .filter(|verse| self.selected_verses.contains(&verse.index))
-                .collect();
-
-            let verse_el: Vec<Element<'_, Message>> = verse
-                .into_iter()
+            let verse_el: Vec<Element<'_, Message>> = self.selected_verses()
                 .map(|verse| {
                     to_element(
-                        verse.index == self.current_verse_index,
+                        self.is_verse_current(verse.id),
                         self.translate,
                         self.phonetic,
                         verse,
@@ -175,14 +209,7 @@ impl AppState {
         .center(Length::Fill)
     }
 
-    fn toolbar(&self, back_button: bool) -> Element<'_, Message> {
-        let back: Element<'_, Message> = button("go back")
-            .on_press(Message::MusicSelected(
-                self.selected_song
-                    .clone()
-                    .expect("should had selected song"),
-            ))
-            .into();
+    fn toolbar(&self, back_to: Option<Screen>) -> Element<'_, Message> {
         let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
         let translate: Element<'_, Message> = toggler(self.translate)
             .label("translate")
@@ -197,7 +224,9 @@ impl AppState {
             .on_toggle(Message::RepeatToggled)
             .into();
         let mut toolbar = row![play, translate, phonetic, repeat];
-        if back_button {
+        if let Some(screen) = back_to {
+            let back: Element<'_, Message> =
+                button("go back").on_press(Message::BackTo(screen)).into();
             toolbar = toolbar.push(back);
         }
         return toolbar.into();
@@ -207,21 +236,17 @@ impl AppState {
         let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
         let mut elements: Vec<Element<'_, Message>> = vec![];
         elements.push(row![title].into());
-        elements.push(self.toolbar(false));
-        self.selected_song
-            .as_ref()
-            .expect("no song selected")
-            .verses
-            .iter()
+        elements.push(self.toolbar(Some(Screen::MusicListing)));
+        self.verses()
             .map(|verse| {
                 let el = to_element(
-                    self.selected_verses.contains(&verse.index.to_string()),
+                    self.is_verse_selected(verse.id),
                     self.translate,
                     self.phonetic,
                     verse,
                 );
                 return mouse_area(el)
-                    .on_press(Message::VerseSelected(verse.clone()))
+                    .on_press(Message::VerseSelected(verse.id))
                     .into();
             })
             .for_each(|el| elements.push(el));
@@ -242,59 +267,54 @@ impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
         match self.current_screen {
             Screen::MusicListing => self.build_music_listing_screen(),
-            Screen::MusicPlayer => self.build_music_player_screen(),
             Screen::MusicSetup => self.build_music_setup_screen(),
+            Screen::MusicPlayer => self.build_music_player_screen(),
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::MusicSelected(song) => {
+            Message::BackTo(screen) => {
+                match screen {
+                    Screen::MusicListing => {
+                        self.selected_verses_id = vec![];
+                        self.current_verse_id = None;
+                        self.selected_song_id = None;
+                        self.is_playing = false;
+
+                        self.player.clear();
+                    }
+                    Screen::MusicSetup => {
+                        self.player.pause();
+                        // TODO: Shouldn't need, a bug makes the song play while selecting veerses
+                        self.repeat = false;
+                        self.current_verse_id = None;
+                    }
+                    Screen::MusicPlayer => {}
+                }
+                self.current_screen = screen;
+                return Task::none();
+            }
+            Message::SongSelected(song) => {
                 self.current_screen = Screen::MusicSetup;
-                self.player.pause();
-                self.repeat = false;
-                self.selected_song = Some(song);
+                self.selected_song_id = Some(song);
 
                 return Task::none();
             }
-            Message::VerseSelected(verse) => {
-                let exists = self
-                    .selected_verses
-                    .iter()
-                    .position(|index| index.to_string() == verse.index);
-
-                if exists.is_none() {
-                    self.selected_verses.push(verse.index);
-                } else {
-                    self.selected_verses.remove(exists.unwrap());
-                }
+            Message::VerseSelected(verse_id) => {
+                self.toggle_verse(verse_id);
                 return Task::none();
             }
             Message::Play => {
-                self.selected_verses.sort();
-                if self.selected_verses.is_empty() {
-                    self.selected_verses.extend(
-                        self.selected_song
-                            .as_ref()
-                            .expect("no song selected")
-                            .verses
-                            .iter()
-                            .map(|verse| verse.index.to_string()),
-                    );
+                if self.selected_verses_id.is_empty() {
+                    self.selected_verses_id = self.verses_id()
                 }
-                let start_index = &self.selected_verses[0];
-                let verse = self
-                    .selected_song
-                    .as_ref()
-                    .expect("no song selected")
-                    .verses
-                    .iter()
-                    .find(|verse| verse.index == start_index.to_string())
-                    .unwrap();
+
+                self.selected_verses_id.sort();
 
                 if self.player.empty() {
                     let file = File::open(
-                        self.selected_song
-                            .clone()
+                        &self
+                            .selected_song()
                             .expect("no song selected")
                             .audio_filename,
                     )
@@ -303,37 +323,34 @@ impl AppState {
                     let decoder = Decoder::try_from(file).expect("failed to decode audio");
                     self.player.append(decoder);
                 }
+                let start_index = self.selected_verses_id[0];
+                let verse = self.verse(start_index).unwrap();
                 let _ = self.player.try_seek(verse.timing.0);
                 self.player.play();
-                self.current_verse_index = start_index.to_string();
+                self.current_verse_id = Some(start_index);
                 self.current_screen = Screen::MusicPlayer;
                 self.is_playing = true;
                 return Task::none();
             }
             Message::Tick => {
                 if self.player.empty() {
-                    println!("not finished");
                     return Task::done(Message::AudioFinished);
                 }
 
                 let current_pos = self.player.get_pos();
-                let current_index = self
-                    .selected_song
-                    .as_ref()
-                    .expect("no song selected")
-                    .verses
-                    .iter()
+                let current_verse_id = self
+                    .verses()
                     .find(|verse| current_pos >= verse.timing.0 && current_pos < verse.timing.1)
-                    .map(|verse| verse.index.clone());
+                    .map(|verse| verse.id);
 
-                if let Some(index) = current_index {
-                    if self.selected_verses.contains(&index) {
-                        self.current_verse_index = index;
+                if let Some(id) = current_verse_id {
+                    if self.is_verse_selected(id) {
+                        self.current_verse_id = Some(id);
                     } else {
                         self.player.pause();
                         match self.player.try_seek(Duration::ZERO) {
                             Ok(()) => {
-                                self.current_verse_index = "0".to_string();
+                                self.current_verse_id = None;
                                 if self.repeat {
                                     // self.player.play();
                                     return Task::done(Message::Play);
@@ -393,7 +410,7 @@ fn parse_duration(value: &str) -> Option<Duration> {
     ))
 }
 
-fn parse_music(music_name: &str) -> Music {
+fn parse_music(music_name: &str, song_id: usize) -> Song {
     let cover_path = format!("{}.jpg", music_name).to_string();
     let fr_lyrics_filename = format!("{}.srt", music_name);
     let audio_filename = format!("{}.mp3", music_name);
@@ -416,20 +433,22 @@ fn parse_music(music_name: &str) -> Music {
                 })
                 .expect("Failed to parse start and end");
 
-            let index = lines.first().expect("First line of group doesn't exist");
+            let id = lines.first().expect("First line of group doesn't exist");
+            let id: usize = id.parse().unwrap();
 
             let verse = Verse {
                 text: lines[2].to_string(),
                 spoken_text: lines[3].to_string(),
                 english_text: lines[4].to_string(),
-                index: index.to_string(),
+                id,
                 timing: timing,
             };
             verse
         })
         .collect();
 
-    Music {
+    Song {
+        id: song_id,
         audio_filename,
         verses: fr_lyrics,
         cover_path,
@@ -440,9 +459,9 @@ fn load_state() -> AppState {
     let songs_path = "public";
     let dirs = read_dir(songs_path).expect("failed to read dir");
 
-    let mut songs: Vec<Music> = vec![];
+    let mut songs: Vec<Song> = vec![];
 
-    for dir in dirs {
+    for (index, dir) in dirs.enumerate() {
         let dir = dir.expect("failed to read dir entry");
         let path = dir.path();
         let path = path
@@ -453,7 +472,7 @@ fn load_state() -> AppState {
             .to_str()
             .expect("failed to transform path buff to string");
         let full_path = &format!("{}/{}", path, filename);
-        let music = parse_music(full_path);
+        let music = parse_music(full_path, index);
         songs.push(music);
     }
 
@@ -463,17 +482,17 @@ fn load_state() -> AppState {
     let player = Player::connect_new(&sink_handle.mixer());
 
     AppState {
+        current_screen: Screen::MusicListing,
         songs,
-        selected_song: Option::None,
-        player,
-        is_playing: false,
+        selected_song_id: Option::None,
+        current_verse_id: None,
+        selected_verses_id: vec![],
         translate: false,
         repeat: false,
         phonetic: false,
+        is_playing: false,
+        player,
         _audio_sink: sink_handle,
-        current_verse_index: "0".to_string(),
-        selected_verses: vec![],
-        current_screen: Screen::MusicListing,
     }
 }
 
