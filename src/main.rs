@@ -29,7 +29,6 @@ struct AppState {
     current_screen: Screen,
 
     songs: Vec<Song>,
-    selected_song_id: Option<usize>,
     current_verse_id: Option<usize>,
     selected_verses_id: Vec<usize>,
 
@@ -45,11 +44,10 @@ struct AppState {
 #[derive(Clone)]
 enum Screen {
     Listing,
-    Setup,
-    Player,
+    Setup { song_id: usize },
+    Player { song_id: usize },
 }
 
-impl Screen {}
 #[derive(Clone)]
 enum Message {
     Play,
@@ -60,10 +58,34 @@ enum Message {
     TranslationToggled(bool),
     PhoneticToggled(bool),
     RepeatToggled(bool),
-    BackTo(Screen),
+    BackToListing,
+    BackToSetup { song_id: usize },
 }
 
 impl AppState {
+    fn song(&self, song_id: usize) -> Option<&Song> {
+        self.songs.iter().find(|song| song.id == song_id)
+    }
+    fn verse(&self, song_id: usize, verse_id: usize) -> Option<&Verse> {
+        self.song(song_id)
+            .and_then(|song| song.verses.iter().find(|verse| verse.id == verse_id))
+    }
+    fn verses(&self, song_id: usize) -> impl Iterator<Item = &Verse> {
+        self.song(song_id)
+            .into_iter()
+            .flat_map(|song| song.verses.iter())
+    }
+    fn verses_id(&self, song_id: usize) -> Vec<usize> {
+        let Some(song) = self.song(song_id) else {
+            return vec![];
+        };
+        song.verses.iter().map(|verse| verse.id).collect()
+    }
+    fn selected_verses(&self, song_id: usize) -> impl Iterator<Item = &Verse> {
+        self.verses(song_id)
+            .filter(|verse| self.selected_verses_id.contains(&verse.id))
+    }
+
     fn toggle_verse(&mut self, verse_id: usize) {
         let Some(_) = self.selected_verses_id.iter().find(|id| *id == &verse_id) else {
             self.selected_verses_id.push(verse_id);
@@ -77,27 +99,6 @@ impl AppState {
     }
     fn is_verse_selected(&self, id: usize) -> bool {
         self.selected_verses_id.contains(&id)
-    }
-    fn verse(&self, verse_id: usize) -> Option<&Verse> {
-        self.selected_song()
-            .and_then(|song| song.verses.iter().find(|verse| verse.id == verse_id))
-    }
-    fn verses(&self) -> impl Iterator<Item = &Verse> {
-        self.selected_song().into_iter().flat_map(|song| song.verses.iter())
-    }
-    fn selected_song(&self) -> Option<&Song> {
-        self.selected_song_id
-            .and_then(|id| self.songs.iter().find(|song| song.id == id))
-    }
-    fn verses_id(&self) -> Vec<usize> {
-        let Some(song) = self.selected_song() else {
-            return vec![];
-        };
-        song.verses.iter().map(|verse| verse.id).collect()
-    }
-    fn selected_verses(&self) -> impl Iterator<Item = &Verse> {
-        self.verses()
-            .filter(|verse| self.selected_verses_id.contains(&verse.id))
     }
 }
 
@@ -180,10 +181,14 @@ impl AppState {
         .center(Length::Fill)
     }
 
-    fn build_music_player_screen(&self) -> Container<'_, Message> {
-        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(Some(Screen::Setup))];
+    fn build_music_player_screen(&self, song_id: usize) -> Container<'_, Message> {
+        let back: Element<'_, Message> = button("go back")
+            .on_press(Message::BackToSetup { song_id })
+            .into();
+        let mut elements = vec![self.toolbar(Some(back))];
         if self.is_playing {
-            let verse_el: Vec<Element<'_, Message>> = self.selected_verses()
+            let verse_el: Vec<Element<'_, Message>> = self
+                .selected_verses(song_id)
                 .map(|verse| {
                     to_element(
                         self.is_verse_current(verse.id),
@@ -209,7 +214,7 @@ impl AppState {
         .center(Length::Fill)
     }
 
-    fn toolbar(&self, back_to: Option<Screen>) -> Element<'_, Message> {
+    fn toolbar<'a>(&self, back: Option<Element<'a, Message>>) -> Element<'a, Message> {
         let play: Element<'_, Message> = button("play").on_press(Message::Play).into();
         let translate: Element<'_, Message> = toggler(self.translate)
             .label("translate")
@@ -223,21 +228,22 @@ impl AppState {
             .label("repeat")
             .on_toggle(Message::RepeatToggled)
             .into();
+
         let mut toolbar = row![play, translate, phonetic, repeat];
-        if let Some(screen) = back_to {
-            let back: Element<'_, Message> =
-                button("go back").on_press(Message::BackTo(screen)).into();
-            toolbar = toolbar.push(back);
+        match back {
+            Some(el) => toolbar = toolbar.push(el),
+            None => {}
         }
         return toolbar.into();
     }
 
-    fn build_music_setup_screen(&self) -> Container<'_, Message> {
+    fn build_music_setup_screen(&self, song_id: usize) -> Container<'_, Message> {
         let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
+        let back: Element<'_, Message> = button("go back").on_press(Message::BackToListing).into();
         let mut elements: Vec<Element<'_, Message>> = vec![];
         elements.push(row![title].into());
-        elements.push(self.toolbar(Some(Screen::Listing)));
-        self.verses()
+        elements.push(self.toolbar(Some(back)));
+        self.verses(song_id)
             .map(|verse| {
                 let el = to_element(
                     self.is_verse_selected(verse.id),
@@ -267,36 +273,32 @@ impl AppState {
     pub fn view(&self) -> Container<'_, Message> {
         match self.current_screen {
             Screen::Listing => self.build_music_listing_screen(),
-            Screen::Setup => self.build_music_setup_screen(),
-            Screen::Player => self.build_music_player_screen(),
+            Screen::Setup { song_id } => self.build_music_setup_screen(song_id),
+            Screen::Player { song_id } => self.build_music_player_screen(song_id),
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
-            Message::BackTo(screen) => {
-                match screen {
-                    Screen::Listing => {
-                        self.selected_verses_id = vec![];
-                        self.current_verse_id = None;
-                        self.selected_song_id = None;
-                        self.is_playing = false;
+            Message::BackToListing => {
+                self.selected_verses_id = vec![];
+                self.current_verse_id = None;
+                self.is_playing = false;
 
-                        self.player.clear();
-                    }
-                    Screen::Setup => {
-                        self.player.pause();
-                        // TODO: Shouldn't need, a bug makes the song play while selecting veerses
-                        self.repeat = false;
-                        self.current_verse_id = None;
-                    }
-                    Screen::Player => {}
-                }
-                self.current_screen = screen;
+                self.player.clear();
+                self.current_screen = Screen::Listing;
+                return Task::none();
+            }
+            Message::BackToSetup { song_id } => {
+                self.player.pause();
+                self.is_playing = false;
+                // TODO: Shouldn't need, a bug makes the song play while selecting veerses
+                self.repeat = false;
+                self.current_verse_id = None;
+                self.current_screen = Screen::Setup { song_id };
                 return Task::none();
             }
             Message::SongSelected(song) => {
-                self.current_screen = Screen::Setup;
-                self.selected_song_id = Some(song);
+                self.current_screen = Screen::Setup { song_id: song };
 
                 return Task::none();
             }
@@ -305,41 +307,47 @@ impl AppState {
                 return Task::none();
             }
             Message::Play => {
+                let song_id = match self.current_screen {
+                    Screen::Player { song_id } | Screen::Setup { song_id } => song_id,
+                    Screen::Listing => return Task::none(),
+                };
                 if self.selected_verses_id.is_empty() {
-                    self.selected_verses_id = self.verses_id()
+                    self.selected_verses_id = self.verses_id(song_id)
                 }
 
                 self.selected_verses_id.sort();
 
                 if self.player.empty() {
-                    let file = File::open(
-                        &self
-                            .selected_song()
-                            .expect("no song selected")
-                            .audio_filename,
-                    )
-                    .expect("failed to open audio");
+                    let Some(song) = self.song(song_id) else {
+                        return Task::none();
+                    };
+                    let file = File::open(&song.audio_filename).expect("failed to open audio");
 
                     let decoder = Decoder::try_from(file).expect("failed to decode audio");
                     self.player.append(decoder);
                 }
                 let start_index = self.selected_verses_id[0];
-                let verse = self.verse(start_index).unwrap();
+                let verse = self.verse(song_id, start_index).unwrap();
                 let _ = self.player.try_seek(verse.timing.0);
                 self.player.play();
                 self.current_verse_id = Some(start_index);
-                self.current_screen = Screen::Player;
+                self.current_screen = Screen::Player { song_id };
                 self.is_playing = true;
                 return Task::none();
             }
             Message::Tick => {
+                let song_id = match self.current_screen {
+                    Screen::Player { song_id } => song_id,
+                    Screen::Listing | Screen::Setup { .. } => return Task::none(),
+                };
+
                 if self.player.empty() {
                     return Task::done(Message::AudioFinished);
                 }
 
                 let current_pos = self.player.get_pos();
                 let current_verse_id = self
-                    .verses()
+                    .verses(song_id)
                     .find(|verse| current_pos >= verse.timing.0 && current_pos < verse.timing.1)
                     .map(|verse| verse.id);
 
@@ -383,10 +391,11 @@ impl AppState {
         }
     }
     pub fn subscription(&self) -> Subscription<Message> {
-        if self.is_playing {
-            return time::every(Duration::from_millis(1)).map(|_| Message::Tick);
-        } else {
-            return Subscription::none();
+        match self.current_screen {
+            Screen::Player { .. } if self.is_playing => {
+                return time::every(Duration::from_millis(1)).map(|_| Message::Tick);
+            }
+            _ => Subscription::none(),
         }
     }
 }
@@ -484,7 +493,6 @@ fn load_state() -> AppState {
     AppState {
         current_screen: Screen::Listing,
         songs,
-        selected_song_id: Option::None,
         current_verse_id: None,
         selected_verses_id: vec![],
         translate: false,
