@@ -44,9 +44,9 @@ struct AppState {
 }
 #[derive(Clone)]
 enum Screen {
-    MusicListing,
-    MusicSetup,
-    MusicPlayer,
+    Listing,
+    Setup,
+    Player,
 }
 
 impl Screen {}
@@ -181,7 +181,7 @@ impl AppState {
     }
 
     fn build_music_player_screen(&self) -> Container<'_, Message> {
-        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(Some(Screen::MusicSetup))];
+        let mut elements: Vec<Element<'_, Message>> = vec![self.toolbar(Some(Screen::Setup))];
         if self.is_playing {
             let verse_el: Vec<Element<'_, Message>> = self.selected_verses()
                 .map(|verse| {
@@ -236,7 +236,7 @@ impl AppState {
         let title = text("Select verses you want to repeat.").size(TEXT_SIZE + 10);
         let mut elements: Vec<Element<'_, Message>> = vec![];
         elements.push(row![title].into());
-        elements.push(self.toolbar(Some(Screen::MusicListing)));
+        elements.push(self.toolbar(Some(Screen::Listing)));
         self.verses()
             .map(|verse| {
                 let el = to_element(
@@ -266,16 +266,16 @@ impl AppState {
 
     pub fn view(&self) -> Container<'_, Message> {
         match self.current_screen {
-            Screen::MusicListing => self.build_music_listing_screen(),
-            Screen::MusicSetup => self.build_music_setup_screen(),
-            Screen::MusicPlayer => self.build_music_player_screen(),
+            Screen::Listing => self.build_music_listing_screen(),
+            Screen::Setup => self.build_music_setup_screen(),
+            Screen::Player => self.build_music_player_screen(),
         }
     }
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::BackTo(screen) => {
                 match screen {
-                    Screen::MusicListing => {
+                    Screen::Listing => {
                         self.selected_verses_id = vec![];
                         self.current_verse_id = None;
                         self.selected_song_id = None;
@@ -283,19 +283,19 @@ impl AppState {
 
                         self.player.clear();
                     }
-                    Screen::MusicSetup => {
+                    Screen::Setup => {
                         self.player.pause();
                         // TODO: Shouldn't need, a bug makes the song play while selecting veerses
                         self.repeat = false;
                         self.current_verse_id = None;
                     }
-                    Screen::MusicPlayer => {}
+                    Screen::Player => {}
                 }
                 self.current_screen = screen;
                 return Task::none();
             }
             Message::SongSelected(song) => {
-                self.current_screen = Screen::MusicSetup;
+                self.current_screen = Screen::Setup;
                 self.selected_song_id = Some(song);
 
                 return Task::none();
@@ -328,7 +328,7 @@ impl AppState {
                 let _ = self.player.try_seek(verse.timing.0);
                 self.player.play();
                 self.current_verse_id = Some(start_index);
-                self.current_screen = Screen::MusicPlayer;
+                self.current_screen = Screen::Player;
                 self.is_playing = true;
                 return Task::none();
             }
@@ -482,7 +482,7 @@ fn load_state() -> AppState {
     let player = Player::connect_new(&sink_handle.mixer());
 
     AppState {
-        current_screen: Screen::MusicListing,
+        current_screen: Screen::Listing,
         songs,
         selected_song_id: Option::None,
         current_verse_id: None,
