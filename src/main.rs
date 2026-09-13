@@ -4,13 +4,15 @@ use iced::{
         Container, button, column, container, image, mouse_area, row, scrollable, text, toggler,
     },
 };
-use rodio::{Decoder, MixerDeviceSink, Player};
 use std::time::Duration;
 use std::{
-    fs::{self, File, read_dir},
+    fs::{self, read_dir},
     path::PathBuf,
 };
 use thiserror::Error;
+
+mod playback;
+
 #[derive(Debug)]
 struct Timing {
     start: Duration,
@@ -40,8 +42,7 @@ struct AppState {
     phonetic: bool,
     repeat: bool,
 
-    player: Player,
-    _audio_sink: MixerDeviceSink,
+    playback: playback::Playback,
 }
 #[derive(Clone)]
 struct SongSession {
@@ -295,7 +296,7 @@ impl AppState {
     pub fn update(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::BackToListing => {
-                self.player.clear();
+                self.playback.clear();
                 self.current_screen = Screen::Listing;
                 return Task::none();
             }
@@ -304,7 +305,7 @@ impl AppState {
                 match current_screen {
                     Screen::Player { session, .. } => {
                         self.current_screen = Screen::Setup(session);
-                        self.player.pause();
+                        self.playback.pause();
                         self.repeat = false;
                     }
                     _ => return Task::none(),
@@ -375,18 +376,21 @@ impl AppState {
                     _ => return Task::none(),
                 };
 
-                if self.player.empty() {
+                if self.playback.is_empty() {
                     let Some(song) = self.song(song_id) else {
                         return Task::none();
                     };
-                    let file = File::open(&song.audio_filename).expect("failed to open audio");
-
-                    let decoder = Decoder::try_from(file).expect("failed to decode audio");
-                    self.player.append(decoder);
+                    if let Err(playback_error) = self.playback.load(&song.audio_filename) {
+                        eprintln!("{playback_error}");
+                        return Task::none();
+                    };
                 }
                 let verse = self.verse(song_id, start_index).unwrap();
-                let _ = self.player.try_seek(verse.timing.start);
-                self.player.play();
+                if let Err(seek_error) = self.playback.seek(verse.timing.start) {
+                    eprintln!("{seek_error}");
+                    return Task::none();
+                }
+                self.playback.play();
 
                 if let Screen::Player {
                     current_verse_id,
@@ -406,11 +410,11 @@ impl AppState {
                     _ => return Task::none(),
                 };
 
-                if self.player.empty() {
+                if self.playback.is_empty() {
                     return Task::done(Message::AudioFinished);
                 }
 
-                let current_pos = self.player.get_pos();
+                let current_pos = self.playback.position();
                 let current_verse_id_from_player = self
                     .verses(song_id)
                     .find(|verse| {
@@ -432,10 +436,10 @@ impl AppState {
                         if selected_verses_id.contains(&id) {
                             *current_verse_id = Some(id);
                         } else {
-                            self.player.pause();
+                            self.playback.pause();
                             *is_playing = false;
                             *current_verse_id = None;
-                            match self.player.try_seek(Duration::ZERO) {
+                            match self.playback.seek(Duration::ZERO) {
                                 Ok(()) => {
                                     if self.repeat {
                                         return Task::done(Message::Play);
@@ -546,6 +550,8 @@ enum MusicLoadError {
     Io(#[from] std::io::Error),
     #[error("{reason}")]
     InvalidSubtitle { reason: String },
+    #[error(transparent)]
+    PlaybackError(playback::PlaybackError),
 }
 
 fn parse_verse(group: &str) -> Result<Verse, MusicLoadError> {
@@ -628,10 +634,7 @@ fn try_load_state() -> Result<AppState, MusicLoadError> {
         songs.push(parse_music(&base_path, index)?);
     }
 
-    let sink_handle =
-        rodio::DeviceSinkBuilder::open_default_sink().expect("open default audio stream");
-
-    let player = Player::connect_new(&sink_handle.mixer());
+    let playback = playback::Playback::new().map_err(MusicLoadError::PlaybackError)?;
 
     Ok(AppState {
         current_screen: Screen::Listing,
@@ -639,8 +642,7 @@ fn try_load_state() -> Result<AppState, MusicLoadError> {
         translate: false,
         repeat: false,
         phonetic: false,
-        player,
-        _audio_sink: sink_handle,
+        playback,
     })
 }
 
