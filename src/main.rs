@@ -5,8 +5,11 @@ use iced::{
     },
 };
 use rodio::{Decoder, MixerDeviceSink, Player};
-use std::fs::{self, File, read_dir};
 use std::time::Duration;
+use std::{
+    fs::{self, File, read_dir},
+    path::PathBuf,
+};
 use thiserror::Error;
 #[derive(Debug)]
 struct Timing {
@@ -26,8 +29,8 @@ struct Verse {
 struct Song {
     id: usize,
     verses: Vec<Verse>,
-    audio_filename: String,
-    cover_path: String,
+    audio_filename: PathBuf,
+    cover_path: PathBuf,
 }
 struct AppState {
     current_screen: Screen,
@@ -588,10 +591,10 @@ fn parse_verse(group: &str) -> Result<Verse, MusicLoadError> {
     })
 }
 
-fn parse_music(music_name: &str, song_id: usize) -> Result<Song, MusicLoadError> {
-    let cover_path = format!("{}.jpg", music_name).to_string();
-    let fr_lyrics_filename = format!("{}.srt", music_name);
-    let audio_filename = format!("{}.mp3", music_name);
+fn parse_music(base_path: &PathBuf, song_id: usize) -> Result<Song, MusicLoadError> {
+    let cover_path = base_path.with_extension("jpg");
+    let fr_lyrics_filename = base_path.with_extension("srt");
+    let audio_filename = base_path.with_extension("mp3");
 
     let raw_fr_lyrics = fs::read_to_string(fr_lyrics_filename).map_err(MusicLoadError::Io);
 
@@ -609,28 +612,20 @@ fn parse_music(music_name: &str, song_id: usize) -> Result<Song, MusicLoadError>
 }
 
 fn try_load_state() -> Result<AppState, MusicLoadError> {
-    let songs_path = "public";
-    let dirs = read_dir(songs_path).map_err(MusicLoadError::Io)?;
+    let dirs = read_dir("public").map_err(MusicLoadError::Io)?;
 
     let mut songs: Vec<Song> = vec![];
 
     for (index, dir) in dirs.enumerate() {
-        let dir = dir.map_err(MusicLoadError::Io)?;
-        let path = dir.path();
-        let path = path
-            .to_str()
-            .ok_or(MusicLoadError::Io(std::io::Error::other(
-                "failed to transform path to string",
-            )))?;
-        let filename = dir.file_name();
-        let filename = filename
-            .to_str()
-            .ok_or(MusicLoadError::Io(std::io::Error::other(
-                "failed to transform osString to string",
-            )))?;
-        let full_path = &format!("{}/{}", path, filename);
-        let music = parse_music(full_path, index)?;
-        songs.push(music);
+        let dir = dir.map_err(MusicLoadError::Io)?.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let Some(filename) = dir.file_name() else {
+            continue;
+        };
+        let base_path = dir.join(filename);
+        songs.push(parse_music(&base_path, index)?);
     }
 
     let sink_handle =
