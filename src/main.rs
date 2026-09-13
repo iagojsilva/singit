@@ -7,8 +7,12 @@ use iced::{
 use rodio::{Decoder, MixerDeviceSink, Player};
 use std::fs::{self, File, read_dir};
 use std::time::Duration;
-
-type Timing = (Duration, Duration);
+use thiserror::Error;
+#[derive(Debug)]
+struct Timing {
+    start: Duration,
+    end: Duration,
+}
 #[derive(Debug)]
 struct Verse {
     id: usize,
@@ -378,7 +382,7 @@ impl AppState {
                     self.player.append(decoder);
                 }
                 let verse = self.verse(song_id, start_index).unwrap();
-                let _ = self.player.try_seek(verse.timing.0);
+                let _ = self.player.try_seek(verse.timing.start);
                 self.player.play();
 
                 if let Screen::Player {
@@ -406,7 +410,9 @@ impl AppState {
                 let current_pos = self.player.get_pos();
                 let current_verse_id_from_player = self
                     .verses(song_id)
-                    .find(|verse| current_pos >= verse.timing.0 && current_pos < verse.timing.1)
+                    .find(|verse| {
+                        current_pos >= verse.timing.start && current_pos < verse.timing.end
+                    })
                     .map(|verse| verse.id);
 
                 if let Screen::Player {
@@ -477,88 +483,153 @@ impl AppState {
     }
 }
 
-fn parse_duration(value: &str) -> Option<Duration> {
-    let (time, milliseconds) = value.split_once(',')?;
+fn parse_duration(value: &str) -> Result<Duration, MusicLoadError> {
+    let (time, milliseconds) = value
+        .split_once(',')
+        .ok_or(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to split at ,"),
+        })?;
 
     let mut parts = time.split(':');
 
-    let hours = parts.next()?.parse::<u64>().ok()?;
-    let minutes = parts.next()?.parse::<u64>().ok()?;
-    let seconds = parts.next()?.parse::<u64>().ok()?;
-    let milliseconds = milliseconds.parse::<u64>().ok()?;
+    let hours = parts
+        .next()
+        .ok_or(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to parse hours"),
+        })?
+        .parse::<u64>()
+        .map_err(|_| MusicLoadError::InvalidSubtitle {
+            reason: String::from("could not parse hours"),
+        })?;
+    let minutes = parts
+        .next()
+        .ok_or(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to parse minutes"),
+        })?
+        .parse::<u64>()
+        .map_err(|_| MusicLoadError::InvalidSubtitle {
+            reason: String::from("could parse minutes"),
+        })?;
+    let seconds = parts
+        .next()
+        .ok_or(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to parse seconds"),
+        })?
+        .parse::<u64>()
+        .map_err(|_| MusicLoadError::InvalidSubtitle {
+            reason: String::from("could not parse seconds"),
+        })?;
+    let milliseconds =
+        milliseconds
+            .parse::<u64>()
+            .map_err(|_| MusicLoadError::InvalidSubtitle {
+                reason: String::from("failed to parse milliseconds"),
+            })?;
 
     if parts.next().is_some() || minutes >= 60 || seconds >= 60 || milliseconds >= 1_000 {
-        return None;
+        return Err(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to parse duration"),
+        });
     }
 
-    Some(Duration::from_millis(
+    Ok(Duration::from_millis(
         hours * 3_600_000 + minutes * 60_000 + seconds * 1_000 + milliseconds,
     ))
 }
 
-fn parse_music(music_name: &str, song_id: usize) -> Song {
+#[derive(Debug, Error)]
+enum MusicLoadError {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("{reason}")]
+    InvalidSubtitle { reason: String },
+}
+
+fn parse_verse(group: &str) -> Result<Verse, MusicLoadError> {
+    let mut lines = group.lines();
+
+    let id = lines.next().ok_or_else(|| MusicLoadError::InvalidSubtitle {
+        reason: String::from("id missing"),
+    });
+    let id: usize = id?.parse().map_err(|_| MusicLoadError::InvalidSubtitle {
+        reason: String::from("id is not valid"),
+    })?;
+    let raw_timing = lines.next().ok_or_else(|| MusicLoadError::InvalidSubtitle {
+        reason: String::from("timing missing"),
+    });
+    let timing = raw_timing?.split_once("-->").map_or(
+        Err(MusicLoadError::InvalidSubtitle {
+            reason: String::from("failed to split on delimeter -->"),
+        }),
+        |(start, end)| {
+            return Ok(Timing {
+                start: parse_duration(start.trim())?,
+                end: parse_duration(end.trim())?,
+            });
+        },
+    );
+
+    let text = lines.next().ok_or_else(|| MusicLoadError::InvalidSubtitle {
+        reason: String::from("text missing"),
+    });
+    let spoken_text = lines.next().ok_or_else(|| MusicLoadError::InvalidSubtitle {
+        reason: String::from("spoken text missing"),
+    });
+    let english_text = lines.next().ok_or_else(|| MusicLoadError::InvalidSubtitle {
+        reason: String::from("english text missing"),
+    });
+
+    Ok(Verse {
+        text: text?.to_string(),
+        spoken_text: spoken_text?.to_string(),
+        english_text: english_text?.to_string(),
+        id,
+        timing: timing?,
+    })
+}
+
+fn parse_music(music_name: &str, song_id: usize) -> Result<Song, MusicLoadError> {
     let cover_path = format!("{}.jpg", music_name).to_string();
     let fr_lyrics_filename = format!("{}.srt", music_name);
     let audio_filename = format!("{}.mp3", music_name);
 
-    let raw_fr_lyrics =
-        fs::read_to_string(fr_lyrics_filename).expect("Failed to read french lyrics");
+    let raw_fr_lyrics = fs::read_to_string(fr_lyrics_filename).map_err(MusicLoadError::Io);
 
-    let fr_lyrics: Vec<Verse> = raw_fr_lyrics
+    let fr_lyrics: Result<Vec<Verse>, MusicLoadError> = raw_fr_lyrics?
         .split("\n\n")
-        .map(|group| {
-            let lines: Vec<&str> = group.lines().collect();
-
-            let timing = lines[1]
-                .split_once("-->")
-                .map(|(start, end)| {
-                    return (
-                        parse_duration(start.trim()).expect("Failed to parse start time"),
-                        parse_duration(end.trim()).expect("Failed to parse end time"),
-                    );
-                })
-                .expect("Failed to parse start and end");
-
-            let id = lines.first().expect("First line of group doesn't exist");
-            let id: usize = id.parse().unwrap();
-
-            let verse = Verse {
-                text: lines[2].to_string(),
-                spoken_text: lines[3].to_string(),
-                english_text: lines[4].to_string(),
-                id,
-                timing: timing,
-            };
-            verse
-        })
+        .map(|group| parse_verse(group))
         .collect();
 
-    Song {
+    Ok(Song {
         id: song_id,
         audio_filename,
-        verses: fr_lyrics,
+        verses: fr_lyrics?,
         cover_path,
-    }
+    })
 }
 
-fn load_state() -> AppState {
+fn try_load_state() -> Result<AppState, MusicLoadError> {
     let songs_path = "public";
-    let dirs = read_dir(songs_path).expect("failed to read dir");
+    let dirs = read_dir(songs_path).map_err(MusicLoadError::Io)?;
 
     let mut songs: Vec<Song> = vec![];
 
     for (index, dir) in dirs.enumerate() {
-        let dir = dir.expect("failed to read dir entry");
+        let dir = dir.map_err(MusicLoadError::Io)?;
         let path = dir.path();
         let path = path
             .to_str()
-            .expect("failed to transform path buff to string");
+            .ok_or(MusicLoadError::Io(std::io::Error::other(
+                "failed to transform path to string",
+            )))?;
         let filename = dir.file_name();
         let filename = filename
             .to_str()
-            .expect("failed to transform path buff to string");
+            .ok_or(MusicLoadError::Io(std::io::Error::other(
+                "failed to transform osString to string",
+            )))?;
         let full_path = &format!("{}/{}", path, filename);
-        let music = parse_music(full_path, index);
+        let music = parse_music(full_path, index)?;
         songs.push(music);
     }
 
@@ -567,7 +638,7 @@ fn load_state() -> AppState {
 
     let player = Player::connect_new(&sink_handle.mixer());
 
-    AppState {
+    Ok(AppState {
         current_screen: Screen::Listing,
         songs,
         translate: false,
@@ -575,7 +646,11 @@ fn load_state() -> AppState {
         phonetic: false,
         player,
         _audio_sink: sink_handle,
-    }
+    })
+}
+
+fn load_state() -> AppState {
+    try_load_state().expect("failed to load state")
 }
 
 fn main() -> iced::Result {
