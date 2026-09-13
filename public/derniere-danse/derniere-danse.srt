@@ -97,8 +97,7 @@ Throughout Paris, I abandon myself
 
 17
 00:01:18,720 --> 00:01:22,880
-Et je m’envole, vole, vole,
-vole, vole, vole, vole
+Et je m’envole, vole, vole, vole, vole, vole, vole
 [Ê jâ mãnvol, vol, vol, vol, vol, vol, vol]
 And I fly, fly, fly, fly, fly
 
@@ -118,8 +117,7 @@ On this path in your absence
 00:01:30,240 --> 00:01:34,720
 J'ai beau trimer, sans toi ma vie n'est qu’un décor
 [Jê bô trimê, sã tuá ma ví né cãn decór]
-Try as I might, without you my life is just
-a beautiful display,
+Try as I might, without you my life is just a beautiful display,
 
 21
 00:01:34,720 --> 00:01:38,080
@@ -147,8 +145,7 @@ A little love, a bit of honey
 
 25
 00:01:51,960 --> 00:01:57,080
-Et je danse, danse, danse, danse,
-danse, danse, danse
+Et je danse, danse, danse, danse, danse, danse, danse
 [Ê jâ dãss, dãss, dãss, dãss, dãss, dãss, dãss]
 And I dance, dance, dance,
 dance, dance, dance
@@ -173,8 +170,7 @@ Throughout Paris, I abandon myself
 
 29
 00:02:08,840 --> 00:02:13,520
-Et je m’envole, vole, vole,
-vole, vole, vole, vole
+Et je m’envole, vole, vole, vole, vole, vole, vole
 [Ê jâ mãnvol, vol, vol, vol, vol, vol, vol]
 And I fly, fly, fly, fly, fly
 
@@ -222,8 +218,7 @@ A little love, a bit of honey
 
 37
 00:02:58,720 --> 00:03:03,840
-Et je danse, danse, danse, danse,
-danse, danse, danse
+Et je danse, danse, danse, danse, danse, danse, danse
 [Ê jâ dãss, dãss, dãss, dãss, dãss, dãss, dãss]
 And I dance, dance, dance,
 dance, dance, dance
@@ -248,7 +243,6 @@ Throughout Paris, I abandon myself
 
 41
 00:03:15,600 --> 00:03:20,280
-Et je m’envole, vole, vole,
-vole, vole, vole, vole
+Et je m’envole, vole, vole, vole, vole, vole, vole
 [Ê jâ mãnvol, vol, vol, vol, vol, vol, vol]
 And I fly, fly, fly, fly, fly
