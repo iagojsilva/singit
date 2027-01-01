@@ -1,13 +1,17 @@
 #!/bin/sh
 set -eu
 
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 <Rust target> <architecture>" >&2
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "Usage: $0 <Rust target> <architecture> [version]" >&2
     exit 2
 fi
 
 target="$1"
 architecture="$2"
+version="${3:-0.0.0}"
+version="${version#v}"
+# macOS only accepts numeric versions, so v1.2.3-beta.1 becomes 1.2.3
+version="${version%%-*}"
 app_name="singit"
 binary_name="iced-app"
 bundle="dist/${app_name}.app"
@@ -20,6 +24,11 @@ release_binary="target/${target}/release/${binary_name}"
 iconset="dist/singit.iconset"
 icon_file="${resources_dir}/singit.icns"
 
+if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "Version must look like v1.2.3 or 1.2.3, got: ${version}" >&2
+    exit 2
+fi
+
 if [ ! -x "$release_binary" ]; then
     echo "Release binary not found: ${release_binary}" >&2
     exit 1
@@ -27,7 +36,6 @@ fi
 
 mkdir -p "$macos_dir" "$resources_dir" "$dmg_root"
 cp "$release_binary" "${macos_dir}/${binary_name}-bin"
-cp -R public "${resources_dir}/public"
 
 mkdir -p "$iconset"
 sips -z 16 16 logo.png --out "${iconset}/icon_16x16.png"
@@ -71,9 +79,9 @@ cat > "${contents}/Info.plist" <<'PLIST'
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>
-    <string>0.1.0</string>
+    <string>0.0.0</string>
     <key>CFBundleVersion</key>
-    <string>1</string>
+    <string>0.0.0</string>
     <key>LSMinimumSystemVersion</key>
     <string>12.0</string>
     <key>NSHighResolutionCapable</key>
@@ -82,6 +90,8 @@ cat > "${contents}/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
+plutil -replace CFBundleShortVersionString -string "$version" "${contents}/Info.plist"
+plutil -replace CFBundleVersion -string "$version" "${contents}/Info.plist"
 plutil -lint "${contents}/Info.plist"
 lipo -archs "${macos_dir}/${binary_name}-bin"
 

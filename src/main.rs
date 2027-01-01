@@ -7,7 +7,7 @@ use iced::{
 use std::time::Duration;
 use std::{
     fs::{self, read_dir},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use thiserror::Error;
 
@@ -146,6 +146,13 @@ fn to_element<'a>(
 
 impl AppState {
     fn build_music_listing_screen(&self) -> Container<'_, Message> {
+        if self.songs.is_empty() {
+            return container(
+                text("No songs found. Add them to ~/singit and reopen the app.").size(TEXT_SIZE),
+            )
+            .center(Length::Fill);
+        }
+
         let mut thumbnails: Vec<Element<'_, Message>> = vec![];
         for song in self.songs.iter() {
             let thumbnail: Element<'_, Message> =
@@ -548,6 +555,8 @@ fn parse_duration(value: &str) -> Result<Duration, MusicLoadError> {
 enum MusicLoadError {
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    #[error("could not find the home directory")]
+    HomeNotFound,
     #[error("{reason}")]
     InvalidSubtitle { reason: String },
     #[error(transparent)]
@@ -617,8 +626,14 @@ fn parse_music(base_path: &PathBuf, song_id: usize) -> Result<Song, MusicLoadErr
     })
 }
 
-fn try_load_state() -> Result<AppState, MusicLoadError> {
-    let dirs = read_dir("public").map_err(MusicLoadError::Io)?;
+fn songs_dir() -> Result<PathBuf, MusicLoadError> {
+    let home = std::env::home_dir().ok_or(MusicLoadError::HomeNotFound)?;
+    Ok(home.join("singit"))
+}
+
+fn load_songs(songs_dir: &Path) -> Result<Vec<Song>, MusicLoadError> {
+    fs::create_dir_all(songs_dir).map_err(MusicLoadError::Io)?;
+    let dirs = read_dir(songs_dir).map_err(MusicLoadError::Io)?;
 
     let mut songs: Vec<Song> = vec![];
 
@@ -631,9 +646,17 @@ fn try_load_state() -> Result<AppState, MusicLoadError> {
             continue;
         };
         let base_path = dir.join(filename);
-        songs.push(parse_music(&base_path, index)?);
+        match parse_music(&base_path, index) {
+            Ok(song) => songs.push(song),
+            Err(error) => eprintln!("skipping song {}: {error}", dir.display()),
+        }
     }
 
+    Ok(songs)
+}
+
+fn try_load_state() -> Result<AppState, MusicLoadError> {
+    let songs = load_songs(&songs_dir()?)?;
     let playback = playback::Playback::new().map_err(MusicLoadError::PlaybackError)?;
 
     Ok(AppState {
