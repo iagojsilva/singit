@@ -1,9 +1,12 @@
 name: Build macOS DMGs
 
-on: workflow_dispatch
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build-macos:
@@ -23,9 +26,16 @@ jobs:
       - name: Create app bundle and DMG
         run: ./scripts/package-macos.sh aarch64-apple-darwin arm64
 
-      - name: Upload DMG
+      - name: Upload DMG as workflow artifact
         uses: actions/upload-artifact@v7
         with:
           name: singit-macos-arm64
           path: dist/*.dmg
           if-no-files-found: error
+
+      - name: Attach DMG to release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$RELEASE_TAG" dist/*.dmg --clobber
